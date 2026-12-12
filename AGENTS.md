@@ -85,14 +85,15 @@ detection/        # YARA rules; examples/ # detectors; tools/ # quarantine helpe
   scrolls them sideways.
 - The window is **borderless** (`overrideredirect(True)`) with custom chrome from
   `_build_chrome(buttons=...)`: a 36px title bar (logo, centred title, window
-  controls) plus a bottom-right resize grip. The app uses minimise / maximise /
-  logout / close; the login gate uses **minimise / close only**. Handlers:
+  controls) plus a bottom-right resize grip. The app shows **logout next to
+  minimise**, then maximise and close; the login gate uses **minimise / close
+  only**. Handlers:
   `_start_move` / `_on_move`, `_toggle_max` (`_maxed` + `_restore_geo`),
   `_start_resize` / `_on_resize`, `_minimize` (drops override so the taskbar can
   restore; `_on_map` re-applies it while `_chrome_active`), `_lock` (logout:
   cancel `_tick_id` / `_poll_id`, stop the mock server, destroy pages, show the
-  login gate). The title bar is `pack_propagate(False)` so packed children cannot
-  grow it.
+  login gate with a "Signed out" status and the nickname chip hidden). The title
+  bar is `pack_propagate(False)` so packed children cannot grow it.
 - Widgets created by page builders outlive `_lock` only until the gate returns;
   after pages are destroyed, use the `_alive(name)` guard (as
   `_refresh_script_choices` / `_refresh_worker_choices` do) before touching

@@ -114,11 +114,12 @@ wheel) when the window is narrow, and the active tab is always scrolled into
 view.
 
 The window uses a **custom black title bar** instead of the OS frame: drag it to
-move, double-click to maximise, and use the buttons for **minimise**,
-**maximise**, **logout** (re-locks the app and returns to the login screen) and
-**close**. A small grip in the bottom-right corner resizes the window. The login
-window uses the same custom chrome, with **minimise** and **close** only. The bar
-shows the **aokimarket** logo on a light tile and your nickname when set.
+move, double-click to maximise, and use the buttons for **logout** (next to
+minimise; re-locks the app and returns to the login screen), **minimise**,
+**maximise** and **close**. A small grip in the bottom-right corner resizes the
+window. The login window uses the same custom chrome, with **minimise** and
+**close** only. The bar shows the **aokimarket** logo on a light tile and your
+nickname when set.
 
 See `AGENTS.md` §5 for how the theme is wired and `SKILLS.md` for the anti-slop
 rules.

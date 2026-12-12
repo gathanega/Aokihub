@@ -286,7 +286,7 @@ class AokiHub(tk.Tk):
         self._show_login_gate()
 
     # ----------------------------- login gate -------------------------------
-    def _show_login_gate(self):
+    def _show_login_gate(self, message=None):
         """Startup sign-in screen: login / register + the license, custom chrome."""
         self.overrideredirect(True)
         self.grid_rowconfigure(1, weight=1)
@@ -296,6 +296,7 @@ class AokiHub(tk.Tk):
         self._restore_geo = self.geometry()
 
         self._build_chrome(("min", "close"))
+        self._user_label.configure(text="")   # signed out: hide the nickname
 
         self.login_frame = tk.Frame(self, bg=BG)
         self.login_frame.grid(row=1, column=0, sticky="nsew")
@@ -423,6 +424,8 @@ class AokiHub(tk.Tk):
         self.auth_btn.pack(fill="x", pady=(10, 0))
 
         self._auth_tab("login")
+        if message:
+            self.auth_status.configure(text=message, fg=FG)
 
     def _auth_field(self, parent, text, pady=(0, 4)):
         tk.Label(parent, text=text, bg=PANEL, fg=MUTED,
@@ -652,7 +655,7 @@ class AokiHub(tk.Tk):
         grip.bind("<B1-Motion>", self._on_resize)
 
     # ---- custom window chrome (borderless) -------------------------------
-    def _build_chrome(self, buttons=("min", "max", "lock", "close")):
+    def _build_chrome(self, buttons=("lock", "min", "max", "close")):
         """Build the black title bar. Used by both the login gate and the app."""
         self.overrideredirect(True)      # borderless, custom black chrome
         self._chrome_active = True
@@ -780,7 +783,7 @@ class AokiHub(tk.Tk):
         self.pages = {}
         self.nav_buttons = {}
         self._chrome_active = False
-        self._show_login_gate()
+        self._show_login_gate("Signed out — log in again.")
 
     def _load_logo(self, size):
         """Load the aokimarket mark as a Tk image, or None if unavailable."""
