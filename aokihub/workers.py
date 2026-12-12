@@ -99,8 +99,14 @@ class Worker:
             self.status = "stopped"
             self.log("warn", "worker stopped")
         except Exception as exc:
-            self.status = "error"
-            self.log("error", "%s: %s" % (type(exc).__name__, exc))
+            msg = str(exc)
+            if "aokihub: stopped" in msg:
+                # The instruction-count guard aborted a runaway loop.
+                self.status = "stopped"
+                self.log("warn", "worker stopped (interrupted)")
+            else:
+                self.status = "error"
+                self.log("error", "%s: %s" % (type(exc).__name__, msg))
         finally:
             if self.simulation is not None and self._sandbox is not None:
                 self.simulation.unsubscribe(self._sandbox)

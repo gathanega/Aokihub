@@ -13,6 +13,7 @@ Runtime: Lua 5.4/5.5 via `lupa`.
 
 import os
 import queue
+import threading
 import time
 
 try:
@@ -36,6 +37,73 @@ class LuaStop(Exception):
     """Raised into Lua when a worker is asked to stop."""
 
 
+class _StopFlag:
+    """Cross-thread stop flag exposed to Lua as a 1-element sequence.
+
+    Lua reads it with ``__aokihub_stop[0]``, which lupa services through a
+    C-level ``__getitem__`` call. That has two properties we need:
+
+    * it crosses the thread boundary (writing to a Lua *table* from a Python
+      thread is NOT visible to a running VM, because the VM is single-threaded);
+    * it exposes no attributes, so a script cannot reach ``__class__``,
+      ``__call__``, ``__globals__`` or ``__mro__`` and escalate to Python.
+
+    A plain callable would leak all of those (verified: a bound method hands
+    over ``__self__``; a plain function hands over ``__globals__``).
+    """
+
+    __slots__ = ("_cells",)
+
+    def __init__(self):
+        import collections
+        self._cells = collections.deque([False], maxlen=1)
+
+    def set(self):
+        self._cells[0] = True
+
+    def get(self):
+        return self._cells[0]
+
+    def view(self):
+        """The object handed to Lua: index 0 is the flag."""
+        return self._cells
+
+
+_BLOCKED_GLOBALS = (
+    "io", "os", "package", "require", "dofile", "load", "loadstring",
+    "debug", "python", "lupa",
+)
+
+
+class LuaStop(Exception):
+    """Raised into Lua when a worker is asked to stop."""
+
+
+class _StopGuard:
+    """Minimal callable handed to Lua so a stop request is observable.
+
+    Deliberately exposes no attributes: no ``__self__``, no ``__globals__``,
+    no reachable ``__class__.__mro__``. Lua only ever needs to *call* it.
+    """
+
+    __slots__ = ("_worker",)
+
+    def __init__(self, worker):
+        object.__setattr__(self, "_worker", worker)
+
+    def __call__(self):
+        return self._worker.stop_requested()
+
+    def __getattr__(self, name):
+        raise AttributeError(name)
+
+    def __setattr__(self, name, value):
+        raise AttributeError("read-only guard")
+
+    def __repr__(self):
+        return "<aokihub stop guard>"
+
+
 class Sandbox:
     """One isolated Lua state bound to one worker (and optionally one robot)."""
 
@@ -53,6 +121,9 @@ class Sandbox:
         self._t0 = time.monotonic()
         self._eventq = queue.Queue()
         self._listeners = {}
+        self._stopflag = None
+        self._hook_fn = None
+        self._watching = False
         self._install()
         if self.simulation is not None:
             self.simulation.subscribe(self)
@@ -60,6 +131,9 @@ class Sandbox:
     # ----------------------------- setup ---------------------------------
     def _install(self):
         g = self.lua.globals()
+        # Capture the real debug library before we null it out: the stop guard
+        # needs debug.sethook, but scripts must never see `debug`.
+        self._debug_lib = g.debug
         g.print = self._print
         g.log = self._log
         g.sleep = self._sleep
@@ -84,6 +158,8 @@ class Sandbox:
         t["id"] = self.worker.worker_id
         t["log"] = self._log
         t["progress"] = self.worker.set_progress
+        t["setProgress"] = self.worker.set_progress
+        t["set_status"] = self.worker.set_status
         t["setStatus"] = self.worker.set_status
         return t
 
@@ -299,7 +375,13 @@ class Sandbox:
     def _resolve(self, path):
         p = os.path.abspath(os.path.join(self.scripts_dir, str(path)))
         if p == self.scripts_dir or p.startswith(self.scripts_dir + os.sep):
-            return p
+            # realpath also resolves symlinks/junctions, which a plain string
+            # prefix check cannot see (a junction inside scripts/ could point
+            # anywhere). Compare the real target against the real root.
+            root = os.path.realpath(self.scripts_dir)
+            real = os.path.realpath(p)
+            if real == root or real.startswith(root + os.sep):
+                return p
         return None
 
     def _file_read(self, path):
@@ -327,4 +409,66 @@ class Sandbox:
     # ----------------------------- run -----------------------------------
     def run(self, code):
         chunk = self.lua.compile(code)
-        chunk()
+        self._install_guard()
+        try:
+            chunk()
+        finally:
+            self._clear_guard()
+
+    def _install_guard(self):
+        """Let worker.stop() interrupt a runaway loop.
+
+        A pure Lua loop (``while true do end``) never returns to Python, so the
+        host cannot set a flag between statements. A Lua *count hook* runs every
+        N VM instructions and reads ``__aokihub_stop[0]``, which does cross the
+        thread boundary (a Lua-table write from another thread does NOT, because
+        the VM is single-threaded).
+
+        The flag is a 1-element sequence, not a callable: a bound method exposes
+        ``__self__`` and ``__class__.__mro__``, and a plain function exposes
+        ``__globals__`` -- either would be a Python sandbox escape.
+        """
+        if self._debug_lib is None or not HAVE_LUA:
+            return
+        try:
+            self._stopflag = _StopFlag()
+            self.lua.globals()["__aokihub_stop"] = self._stopflag.view()
+            hook = self.lua.execute(
+                "return function()\n"
+                "  if __aokihub_stop[0] then error('aokihub: stopped', 0) end\n"
+                "end"
+            )
+            self._hook_fn = hook  # keep a reference alive
+            self._debug_lib.sethook(hook, "", 1000)
+            self._watcher = threading.Thread(target=self._watch_stop, daemon=True)
+            self._watcher.start()
+        except Exception:
+            # Fall back to cooperative stopping (sleep()) rather than failing
+            # the whole worker.
+            self.log_fn("warn", "stop guard unavailable; loops need sleep()")
+
+    def _watch_stop(self):
+        """Flip the in-VM flag when the worker is asked to stop."""
+        flag = self._stopflag
+        while not flag.get():
+            if self.worker.stop_requested():
+                flag.set()
+                return
+            time.sleep(0.02)
+
+    def _clear_guard(self):
+        self._watching = False
+        try:
+            if self._stopflag is not None:
+                self._stopflag.set()      # release the watcher thread
+        except Exception:
+            pass
+        try:
+            if self._debug_lib is not None:
+                self._debug_lib.sethook()
+        except Exception:
+            pass
+        try:
+            self.lua.globals()["__aokihub_stop"] = None
+        except Exception:
+            pass

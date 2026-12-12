@@ -872,8 +872,11 @@ class AokiHub(tk.Tk):
         if not name or not wname:
             messagebox.showinfo("aokihub", "Pick a script and a worker.")
             return
+        path = self._script_path(name)
+        if path is None:
+            return
         try:
-            with open(os.path.join(self.scripts_dir, name), "r", encoding="utf-8") as fh:
+            with open(path, "r", encoding="utf-8") as fh:
                 code = fh.read()
         except Exception as exc:
             messagebox.showerror("aokihub", "Cannot read script:\n%s" % exc)
@@ -1153,7 +1156,9 @@ class AokiHub(tk.Tk):
         self._refresh_worker_choices()
 
     def _script_load_name(self, name):
-        path = os.path.join(self.scripts_dir, name)
+        path = self._script_path(name)
+        if path is None:
+            return
         try:
             with open(path, "r", encoding="utf-8") as fh:
                 code = fh.read()
@@ -1163,6 +1168,24 @@ class AokiHub(tk.Tk):
         self.script_editor.delete("1.0", "end")
         self.script_editor.insert("1.0", code)
         self.current_script = name
+
+    def _script_path(self, name):
+        """Resolve a script name inside the scripts folder, or None if unsafe.
+
+        Mirrors lua_engine._resolve(): names must stay inside scripts/ and
+        must not be absolute or contain separators.
+        """
+        if not name:
+            return None
+        if os.path.basename(name) != name or os.path.isabs(name):
+            messagebox.showerror("aokihub", "Invalid script name: %s" % name)
+            return None
+        base = os.path.realpath(self.scripts_dir)
+        path = os.path.realpath(os.path.join(base, name))
+        if not path.startswith(base + os.sep):
+            messagebox.showerror("aokihub", "Invalid script name: %s" % name)
+            return None
+        return path
 
     def _script_open(self):
         sel = self.script_list.curselection()
@@ -1177,7 +1200,9 @@ class AokiHub(tk.Tk):
             return
         if not name.lower().endswith(".lua"):
             name += ".lua"
-        path = os.path.join(self.scripts_dir, name)
+        path = self._script_path(name)
+        if path is None:
+            return
         if os.path.exists(path):
             messagebox.showinfo("aokihub", "That script already exists.")
             return
@@ -1195,8 +1220,11 @@ class AokiHub(tk.Tk):
         if not name:
             messagebox.showinfo("aokihub", "Select or create a script first.")
             return
+        path = self._script_path(name)
+        if path is None:
+            return
         try:
-            with open(os.path.join(self.scripts_dir, name), "w", encoding="utf-8") as fh:
+            with open(path, "w", encoding="utf-8") as fh:
                 fh.write(self.script_editor.get("1.0", "end-1c"))
             messagebox.showinfo("aokihub", "Saved %s" % name)
         except Exception as exc:
@@ -1209,8 +1237,11 @@ class AokiHub(tk.Tk):
         name = self.script_list.get(sel[0])
         if not messagebox.askyesno("aokihub", "Delete %s?" % name):
             return
+        path = self._script_path(name)
+        if path is None:
+            return
         try:
-            os.remove(os.path.join(self.scripts_dir, name))
+            os.remove(path)
         except Exception as exc:
             messagebox.showerror("aokihub", "Delete failed:\n%s" % exc)
         if self.current_script == name:
@@ -1228,8 +1259,11 @@ class AokiHub(tk.Tk):
         if not name or not wname:
             messagebox.showinfo("aokihub", "Pick a script and a worker.")
             return
+        path = self._script_path(name)
+        if path is None:
+            return
         try:
-            with open(os.path.join(self.scripts_dir, name), "r", encoding="utf-8") as fh:
+            with open(path, "r", encoding="utf-8") as fh:
                 code = fh.read()
         except Exception as exc:
             messagebox.showerror("aokihub", "Cannot read script:\n%s" % exc)

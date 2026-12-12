@@ -33,8 +33,18 @@ jobs:
       - name: Byte-compile Python sources
         run: |
           python -m py_compile aokihub/app.py
+          python -m py_compile aokihub/lua_engine.py
+          python -m py_compile aokihub/workers.py
+          python -m py_compile aokihub/sim.py
+          python -m py_compile aokihub/items_dat.py
           python -m py_compile examples/yara_scan.py
           python -m py_compile examples/detect.py
+
+      - name: Install test dependencies
+        run: pip install lupa pytest
+
+      - name: Run sandbox/script tests
+        run: python -m pytest tests -q
 
       - name: Smoke-run the detector on the repo
         run: python examples/detect.py .
