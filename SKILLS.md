@@ -15,6 +15,10 @@
   machine.
 - **Protocol**: reuse `mock_proto` framing/`Reader`/length cap. `auth_proto`
   is a separate handshake that consumes it — keep them decoupled.
+- **Dashboard**: reuse `card()`, `_note_activity()`, `_refresh_dashboard()`; do
+  not spawn a second layout system — the page is one scrollable Canvas.
+- **Bot panel**: add client actions as `_lp_do_*` methods (they run through
+  `_lp_sim_delay` for the latency/lag model). Never point a client at a host.
 
 ## Coding conventions
 - Python 3.10+, stdlib-only for the app (plus `lupa`, `argon2-cffi`).
@@ -45,6 +49,8 @@
 - Do not re-add the Timers page (removed on request).
 - Do not bypass or auto-dismiss the startup license gate; keep the disclaimer +
   MIT text visible before the Dashboard.
+- Do not add a network path to the bot panel — "latency/lag" is a local sleep,
+  not a real link; it must not change what bytes go over the loopback socket.
 - Do not commit build artifacts (`dist/`, `build/`, `*.spec`,
   `aokihub_state.json`, `scripts/out/`).
 

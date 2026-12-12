@@ -82,6 +82,20 @@ detection/        # YARA rules; examples/ # detectors; tools/ # quarantine helpe
   **I Agree — Continue** (`_accept_license`) or **Quit**. The app body
   (`_build_layout`, pages, timers) is only built after acceptance, so
   `_toggle_theme` must tolerate `self.pages` not existing yet.
+- Pages are `grid`ded into `self.body`, which sets `grid_rowconfigure(0, 1)` /
+  `grid_columnconfigure(0, 1)` — **keep these weights**, or the widest page
+  forces the body past the window and clips the right edge.
+- **Dashboard** (`_page_dashboard`) scrolls inside a Canvas: 3 stat cards, a
+  Quick-start card (left), a Jump-to grid + a **Last session** card (right).
+  `_last_session_text` reads `state["last_session"]` (written by `_on_close`);
+  `_activity_text` shows the live `_activity` log; `_refresh_dashboard` updates
+  both. Call `_note_activity(...)` for any new local action worth surfacing.
+- Primer pages (`_page_protocol` / `_page_detection`) are tabbed: each tab is
+  `(button, stripe, row)`; the active one shows a teal `ACCENT` stripe.
+- **Local Protocol** (`_page_localproto`) is a loopback-only mock *bot panel*:
+  a `Bot simulation` bar (latency slider `lp_latency` + `lp_lag` jitter toggle,
+  applied by `_lp_sim_delay` before each `_lp_do_*` call) over a multi-client
+  table + live console. Still only ever talks to `MockServer` on `127.0.0.1`.
 
 ## 6. Login Lab (P0 — must stay loopback-only)
 - States: `DISCONNECTED → CONNECTED → AUTHENTICATING → LOGGED_IN → IN_WORLD`.
