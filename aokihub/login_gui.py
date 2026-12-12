@@ -44,18 +44,34 @@ import accounts
 import auth_proto
 import login_core
 
-# ---- theme (matches the rest of aokihub) ---------------------------------- #
-BG = "#141418"
-PANEL = "#1a1a20"
-PANEL2 = "#1c1c22"
-BORDER = "#26262e"
-FG = "#ececf1"
-MUTED = "#8b8b96"
-ACCENT = "#ff2d55"
-ACCENT2 = "#ff5c7a"
-OK = "#31d07a"
-WARN = "#ffb020"
-BAD = "#ff4d4f"
+# ---- theme (matches the rest of aokihub: planmd.id dark tokens) ----------- #
+BG = "#081a1f"
+PANEL = "#0e262c"
+PANEL2 = "#143038"
+BORDER = "#1f3e47"
+FG = "#e8f4f6"
+MUTED = "#8fb0b8"
+ACCENT = "#4fc3d4"
+ACCENT2 = "#3aa9ba"
+OK = "#4cd08a"
+WARN = "#f2c14e"
+BAD = "#f0868a"
+
+FONT_UI = "Plus Jakarta Sans"
+FONT_MONO = "JetBrains Mono"
+
+
+def _pick_fonts():
+    try:
+        import tkinter.font as tkfont
+        fams = set(tkfont.families())
+    except Exception:
+        fams = set()
+    return (FONT_UI if FONT_UI in fams else "Segoe UI",
+            FONT_MONO if FONT_MONO in fams else "Consolas")
+
+
+UI_FONT, MONO_FONT = FONT_UI, FONT_MONO
 
 SPINNER_FRAMES = "|/-\\"
 
@@ -70,6 +86,8 @@ class LoginApp(tk.Tk):
 
     def __init__(self, config_path=None, store_path=None, auto_start=True):
         super().__init__()
+        global UI_FONT, MONO_FONT
+        UI_FONT, MONO_FONT = _pick_fonts()
         self.title("aokihub — Login Lab (local only)")
         self.configure(bg=BG)
         self.geometry("900x1000")
@@ -126,18 +144,18 @@ class LoginApp(tk.Tk):
 
     def _entry(self, parent, show=None, width=28):
         e = tk.Entry(parent, bg=PANEL2, fg=FG, bd=0, insertbackground=FG,
-                     font=("Segoe UI", 11), width=width, show=show or "")
+                     font=(UI_FONT, 11), width=width, show=show or "")
         e.configure(highlightbackground=BORDER, highlightthickness=1)
         return e
 
-    def _label(self, parent, text, fg=MUTED, font=("Segoe UI", 10)):
+    def _label(self, parent, text, fg=MUTED, font=(UI_FONT, 10)):
         return tk.Label(parent, text=text, bg=BG, fg=fg, font=font)
 
     def _button(self, parent, text, command, accent=False, width=12):
         b = tk.Button(parent, text=text, command=command, bd=0,
                       bg=ACCENT if accent else PANEL2,
                       fg=FG, activebackground=ACCENT2 if accent else BORDER,
-                      activeforeground=FG, font=("Segoe UI Semibold", 10),
+                      activeforeground=FG, font=(UI_FONT, 10, "bold"),
                       padx=14, pady=7, cursor="hand2", width=width,
                       disabledforeground=MUTED)
         return b
@@ -147,9 +165,9 @@ class LoginApp(tk.Tk):
         head = tk.Frame(self, bg=BG)
         head.pack(fill="x", padx=20, pady=(16, 4))
         tk.Label(head, text="Login Lab", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 20)).pack(side="left")
+                 font=(UI_FONT, 20, "bold")).pack(side="left")
         tk.Label(head, text="  loopback only · no real service",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(side="left",
+                 bg=BG, fg=MUTED, font=(UI_FONT, 9)).pack(side="left",
                                                               pady=(6, 0))
 
         self.nb = ttk.Notebook(self)
@@ -166,26 +184,26 @@ class LoginApp(tk.Tk):
         st = tk.Frame(self, bg=PANEL)
         st.pack(fill="x", padx=20, pady=(10, 0))
         self.state_dot = tk.Label(st, text="●", bg=PANEL, fg=MUTED,
-                                  font=("Segoe UI", 12))
+                                  font=(UI_FONT, 12))
         self.state_dot.pack(side="left", padx=(12, 6), pady=8)
         self.status_label = tk.Label(st, text="", bg=PANEL, fg=FG,
-                                     font=("Consolas", 10), anchor="w")
+                                     font=(MONO_FONT, 10), anchor="w")
         self.status_label.pack(side="left", fill="x", expand=True)
         self.spinner = tk.Label(st, text="", bg=PANEL, fg=WARN,
-                                font=("Consolas", 11), width=3)
+                                font=(MONO_FONT, 11), width=3)
         self.spinner.pack(side="right", padx=12)
 
         # lobby
         self.lobby = tk.Frame(self, bg=PANEL)
         self.lobby.pack(fill="x", padx=20, pady=(10, 0))
         tk.Label(self.lobby, text="Lobby", bg=PANEL, fg=ACCENT,
-                 font=("Segoe UI Semibold", 12)).pack(side="left",
+                 font=(UI_FONT, 12, "bold")).pack(side="left",
                                                       padx=12, pady=10)
         self.lobby_user = tk.Label(self.lobby, text="-", bg=PANEL, fg=FG,
-                                   font=("Consolas", 11))
+                                   font=(MONO_FONT, 11))
         self.lobby_user.pack(side="left", padx=8)
         self.lobby_state = tk.Label(self.lobby, text="-", bg=PANEL, fg=MUTED,
-                                    font=("Consolas", 10))
+                                    font=(MONO_FONT, 10))
         self.lobby_state.pack(side="left", padx=8)
         self.logout_btn = self._button(self.lobby, "Logout",
                                        self._do_logout, width=8)
@@ -199,12 +217,12 @@ class LoginApp(tk.Tk):
         ev.pack(fill="x", padx=20, pady=(10, 0))
         self.log_toggle = tk.Button(ev, text="▸ Show event log", bd=0, bg=BG,
                                     fg=MUTED, activebackground=BG,
-                                    activeforeground=FG, font=("Segoe UI", 10),
+                                    activeforeground=FG, font=(UI_FONT, 10),
                                     cursor="hand2", command=self._toggle_log)
         self.log_toggle.pack(anchor="w")
         self.log_frame = tk.Frame(ev, bg=PANEL)
         self.log_text = tk.Text(self.log_frame, height=6, bg=PANEL, fg=MUTED,
-                                bd=0, font=("Consolas", 9), wrap="word",
+                                bd=0, font=(MONO_FONT, 9), wrap="word",
                                 highlightbackground=BORDER,
                                 highlightthickness=1, state="disabled")
         self.log_text.pack(fill="both", expand=True)
@@ -242,7 +260,7 @@ class LoginApp(tk.Tk):
         self.show_btn = tk.Button(pwrow, text="show", bd=0, bg=PANEL,
                                   fg=ACCENT, activebackground=PANEL,
                                   activeforeground=ACCENT2,
-                                  font=("Segoe UI", 9), cursor="hand2",
+                                  font=(UI_FONT, 9), cursor="hand2",
                                   command=self._toggle_password)
         self.show_btn.pack(side="left", padx=6)
 
@@ -252,13 +270,13 @@ class LoginApp(tk.Tk):
         tk.Checkbutton(opts, text="Remember me", variable=self.remember_var,
                        bg=PANEL, fg=MUTED, selectcolor=PANEL2,
                        activebackground=PANEL, activeforeground=FG,
-                       font=("Segoe UI", 9)).pack(side="left")
+                       font=(UI_FONT, 9)).pack(side="left")
         self.autologin_var = tk.IntVar(value=0)
         tk.Checkbutton(opts, text="Auto-login on start",
                        variable=self.autologin_var, bg=PANEL, fg=MUTED,
                        selectcolor=PANEL2, activebackground=PANEL,
                        activeforeground=FG,
-                       font=("Segoe UI", 9)).pack(side="left", padx=12)
+                       font=(UI_FONT, 9)).pack(side="left", padx=12)
 
         btns = tk.Frame(inner, bg=PANEL)
         btns.grid(row=5, column=0, sticky="w")
@@ -268,7 +286,7 @@ class LoginApp(tk.Tk):
         self.guest_btn = self._button(btns, "Guest", self._do_guest)
         self.guest_btn.pack(side="left", padx=8)
         self.login_err = tk.Label(inner, text="", bg=PANEL, fg=BAD,
-                                  font=("Segoe UI", 9), anchor="w")
+                                  font=(UI_FONT, 9), anchor="w")
         self.login_err.grid(row=6, column=0, sticky="w", pady=(8, 0))
 
     def _build_register_tab(self):
@@ -282,14 +300,14 @@ class LoginApp(tk.Tk):
         self.reg_user.grid(row=1, column=0, sticky="we", pady=(2, 2), ipady=5)
         self.reg_user_hint = self._label(inner, "3–24 chars, start with a "
                                                  "letter, letters/digits/_.-",
-                                         fg=MUTED, font=("Segoe UI", 8))
+                                         fg=MUTED, font=(UI_FONT, 8))
         self.reg_user_hint.grid(row=2, column=0, sticky="w", pady=(0, 8))
 
         self._label(inner, "Password").grid(row=3, column=0, sticky="w")
         self.reg_pass = self._entry(inner, show="•")
         self.reg_pass.grid(row=4, column=0, sticky="we", pady=(2, 2), ipady=5)
         self.reg_pass_hint = self._label(inner, "at least 8 characters",
-                                         fg=MUTED, font=("Segoe UI", 8))
+                                         fg=MUTED, font=(UI_FONT, 8))
         self.reg_pass_hint.grid(row=5, column=0, sticky="w", pady=(0, 8))
 
         self._label(inner, "Confirm password").grid(row=6, column=0,
@@ -302,7 +320,7 @@ class LoginApp(tk.Tk):
                                     self._do_register, accent=True)
         self.reg_btn.grid(row=8, column=0, sticky="w")
         self.reg_err = tk.Label(inner, text="", bg=PANEL, fg=BAD,
-                                font=("Segoe UI", 9), anchor="w")
+                                font=(UI_FONT, 9), anchor="w")
         self.reg_err.grid(row=9, column=0, sticky="w", pady=(8, 0))
 
         for w in (self.reg_user, self.reg_pass, self.reg_confirm):
@@ -314,7 +332,7 @@ class LoginApp(tk.Tk):
         bar = tk.Frame(wrap, bg=BG)
         bar.pack(fill="x")
         tk.Label(bar, text="Lua", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 12)).pack(side="left")
+                 font=(UI_FONT, 12, "bold")).pack(side="left")
         self.run_btn = self._button(bar, "Run", self._do_run_lua, accent=True,
                                     width=6)
         self.run_btn.pack(side="right")
@@ -326,16 +344,16 @@ class LoginApp(tk.Tk):
                      width=9).pack(side="right", padx=6)
 
         self.lua_editor = tk.Text(wrap, height=5, bg=PANEL, fg=FG, bd=0,
-                                  insertbackground=FG, font=("Consolas", 10),
+                                  insertbackground=FG, font=(MONO_FONT, 10),
                                   wrap="none", highlightbackground=BORDER,
                                   highlightthickness=1)
         self.lua_editor.pack(fill="both", expand=True, pady=(6, 6))
         # seeded later, once the server has a port (_seed_lua_example)
 
         tk.Label(wrap, text="Output", bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(anchor="w")
+                 font=(UI_FONT, 9)).pack(anchor="w")
         self.lua_out = tk.Text(wrap, height=6, bg=PANEL, fg=MUTED, bd=0,
-                               font=("Consolas", 9), wrap="word",
+                               font=(MONO_FONT, 9), wrap="word",
                                highlightbackground=BORDER,
                                highlightthickness=1, state="disabled")
         self.lua_out.pack(fill="both", expand=True)

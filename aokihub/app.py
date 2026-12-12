@@ -510,6 +510,10 @@ class AokiHub(tk.Tk):
 
         self.body = tk.Frame(self.main, bg=BG)
         self.body.pack(fill="both", expand=True, padx=24, pady=(10, 20))
+        # Let pages expand to fill, and shrink with the window (without these
+        # weights grid sizes the body to the widest page, overflowing the window).
+        self.body.grid_rowconfigure(0, weight=1)
+        self.body.grid_columnconfigure(0, weight=1)
 
         self.pages = {}
         for name, builder in [("dashboard", self._page_dashboard),
@@ -633,14 +637,28 @@ class AokiHub(tk.Tk):
                  font=ui(22, "bold")).pack(anchor="w")
         tk.Label(f, text="Local planning only  •  no game control  •  no networking",
                  bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
-                                                              pady=(2, 16))
+                                                              pady=(2, 12))
 
-        row = tk.Frame(f, bg=BG)
-        row.pack(fill="x")
+        # Scrollable body so the layout never clips on a short window.
+        outer = tk.Frame(f, bg=BG)
+        outer.pack(fill="both", expand=True)
+        canvas = tk.Canvas(outer, bg=BG, bd=0, highlightthickness=0)
+        vsb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        f = tk.Frame(canvas, bg=BG)
+        win = canvas.create_window((0, 0), window=f, anchor="nw")
+        f.bind("<Configure>",
+               lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>",
+                    lambda e: canvas.itemconfigure(win, width=e.width))
+        self._dash_canvas = canvas
 
         def stat(parent, label, value, color):
             c = card(parent)
-            c.pack(side="left", fill="both", expand=True, padx=(0, 12))
+            c.pack(side="left", fill="both", expand=True, padx=(0, 12),
+                   ipadx=8)
             tk.Label(c, text=label, bg=PANEL, fg=MUTED,
                      font=ui(9)).pack(anchor="w", padx=16, pady=(14, 0))
             v = tk.Label(c, text=value, bg=PANEL, fg=color,
@@ -648,26 +666,74 @@ class AokiHub(tk.Tk):
             v.pack(anchor="w", padx=16, pady=(0, 14))
             return v
 
-        row2 = tk.Frame(f, bg=BG)
-        row2.pack(fill="x")
+        row = tk.Frame(f, bg=BG)
+        row.pack(fill="x")
         self.dash_packs = stat(row, "PACKS LOADED", str(len(self.packs)), ACCENT)
         self.dash_tasks = stat(row, "PLANNER TASKS", str(len(self.state["tasks"])), FG)
-        stat(row, "NETWORK ACCESS", "OFF", OK)
+        self.dash_clients = stat(row, "MOCK CLIENTS", "0", OK)
 
-        c = card(f)
-        c.pack(fill="x", pady=(16, 0))
-        tk.Label(c, text="Quick start", bg=PANEL, fg=FG,
+        # ---- two-column body: quick start (left) + jump-to (right) ----------
+        cols = tk.Frame(f, bg=BG)
+        cols.pack(fill="x", pady=(14, 0))
+        cols.grid_columnconfigure(0, weight=3, uniform="dash")
+        cols.grid_columnconfigure(1, weight=2, uniform="dash")
+        cols.grid_rowconfigure(0, weight=1, minsize=230)
+
+        left = card(cols)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+        tk.Label(left, text="Quick start", bg=PANEL, fg=FG,
                  font=ui(12, "bold")).pack(anchor="w", padx=16, pady=(14, 6))
         for line in [
             "• Catalog — load a pack.json to browse item packs (read-only).",
             "• Planner — add Farm / Plant / Splice / Rotation tasks with local countdowns.",
+            "• Local Protocol — a loopback-only mock server + multi-client bot panel.",
             "• Workers — local Lua job hosts, each with its own sandbox and log.",
             "• Scripts — write and run sandboxed Lua from the scripts folder.",
             "• Notes — scratch pad saved next to the app.",
         ]:
-            tk.Label(c, text=line, bg=PANEL, fg=MUTED,
-                     font=ui(10)).pack(anchor="w", padx=16)
-        tk.Frame(c, bg=PANEL, height=12).pack()
+            tk.Label(left, text=line, bg=PANEL, fg=MUTED, justify="left",
+                     wraplength=560, anchor="w",
+                     font=ui(10)).pack(anchor="w", padx=16, pady=1)
+
+        # Session / status block.
+        status = tk.Frame(left, bg=PANEL)
+        status.pack(fill="x", padx=16, pady=(12, 14))
+        tk.Label(status, text="Session", bg=PANEL, fg=MUTED,
+                 font=ui(9, "bold")).pack(anchor="w", pady=(0, 4))
+        self.dash_session = tk.Label(
+            status, text=self._session_summary(), bg=PANEL, fg=MUTED,
+            justify="left", font=ui(10))
+        self.dash_session.pack(anchor="w")
+
+        right = card(cols)
+        right.grid(row=0, column=1, sticky="nsew")
+        tk.Label(right, text="Jump to", bg=PANEL, fg=FG,
+                 font=ui(12, "bold")).pack(anchor="w", padx=16, pady=(14, 8))
+        grid = tk.Frame(right, bg=PANEL)
+        grid.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+        grid.grid_columnconfigure(0, weight=1)
+        grid.grid_columnconfigure(1, weight=1)
+        jumps = [("Catalog", "catalog"), ("Items", "items"),
+                 ("Planner", "planner"), ("Simulation", "simulation"),
+                 ("Local Protocol", "localproto"), ("Workers", "workers"),
+                 ("Scripts", "scripts"), ("Notes", "notes")]
+        for i, (label, page) in enumerate(jumps):
+            b = tk.Button(grid, text=label, anchor="w", bd=0,
+                          bg=PANEL2, fg=FG, activebackground=BORDER,
+                          activeforeground=FG, font=ui(10),
+                          padx=12, pady=8, cursor="hand2",
+                          command=lambda p=page: self._show_page(p))
+            b.grid(row=i // 2, column=i % 2, sticky="ew", padx=3, pady=3)
+
+    def _session_summary(self):
+        """One-line summary of locally-held state (no networking involved)."""
+        tasks = self.state.get("tasks", [])
+        active = sum(1 for t in tasks if t.get("active", True))
+        theme = "light" if self._theme_name == "light" else "dark"
+        return ("Packs: %d  •  Tasks: %d active / %d total\n"
+                "Theme: %s  •  Network access: OFF\n"
+                "Data: aokihub_state.json + notes (local only)"
+                % (len(self.packs), active, len(tasks), theme))
 
     # ---------------------------- catalog -----------------------------------
     def _page_catalog(self, f):
@@ -1472,71 +1538,128 @@ class AokiHub(tk.Tk):
     def _page_localproto(self, f):
         tk.Label(f, text="Local Protocol", bg=BG, fg=FG,
                  font=ui(22, "bold")).pack(anchor="w")
-        self.lp_status = tk.Label(
-            f, text="Mock server — binds 127.0.0.1 only. Not Growtopia.",
-            bg=BG, fg=MUTED, font=ui(10))
-        self.lp_status.pack(anchor="w", pady=(2, 12))
+        tk.Label(f, text="Loopback-only mock server + multi-client bot panel — "
+                         "binds 127.0.0.1, never Growtopia",
+                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
+                                                     pady=(2, 12))
 
+        # ---- server status strip ------------------------------------------
+        statusbar = card(f)
+        statusbar.pack(fill="x", pady=(0, 10))
+        srow = tk.Frame(statusbar, bg=PANEL)
+        srow.pack(fill="x", padx=14, pady=10)
+        self.lp_status = tk.Label(
+            srow, text="● server stopped — 127.0.0.1 only", bg=PANEL,
+            fg=MUTED, font=ui(10, "bold"), anchor="w")
+        self.lp_status.pack(side="left")
+        self.lp_stats = tk.Label(
+            srow, text="connections 0 · logins 0 · messages 0 · rejected 0",
+            bg=PANEL, fg=MUTED, font=mono(9), anchor="e")
+        self.lp_stats.pack(side="right", fill="x", expand=True)
+
+        # ---- actions -------------------------------------------------------
         bar = tk.Frame(f, bg=BG)
         bar.pack(fill="x", pady=(0, 10))
-        self._btn(bar, "Start server", self._lp_start).pack(side="left",
-                                                            padx=(0, 6))
-        self._btn(bar, "Stop server", self._lp_stop).pack(side="left", padx=6)
-        self._btn(bar, "Connect", self._lp_connect).pack(side="left", padx=6)
-        self._btn(bar, "Disconnect", self._lp_disconnect).pack(side="left",
-                                                               padx=6)
+        self._btn(bar, "Start", self._lp_start, accent=True).pack(
+            side="left", padx=(0, 4))
+        self._btn(bar, "Stop", self._lp_stop).pack(side="left", padx=4)
+        self._btn(bar, "+ Client", self._lp_add_client).pack(
+            side="left", padx=(14, 4))
+        self._btn(bar, "Connect all", self._lp_connect_all).pack(
+            side="left", padx=4)
+        self._btn(bar, "Login all", self._lp_login_all).pack(side="left", padx=4)
+        self._btn(bar, "Disconnect all", self._lp_disconnect_all).pack(
+            side="left", padx=4)
 
-        form = card(f)
-        form.pack(fill="x", pady=(0, 10))
-        inner = tk.Frame(form, bg=PANEL)
-        inner.pack(fill="x", padx=14, pady=10)
+        # ---- body: cl client list | right: console + tools -----------------
+        body = tk.Frame(f, bg=BG)
+        body.pack(fill="both", expand=True)
+        body.grid_columnconfigure(0, weight=3, minsize=380)
+        body.grid_columnconfigure(1, weight=2, minsize=340)
+        body.grid_rowconfigure(0, weight=1)
 
-        tk.Label(inner, text="Port", bg=PANEL, fg=MUTED,
-                 font=ui(9)).grid(row=0, column=0, sticky="w")
-        self.lp_port = tk.Entry(inner, bg=PANEL2, fg=FG, bd=0, width=8,
+        # Left: multi-client tree.
+        left = card(body)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
+        left.grid_columnconfigure(0, weight=1)
+        tk.Label(left, text="Mock clients", bg=PANEL, fg=FG,
+                 font=ui(11, "bold")).pack(anchor="w", padx=14, pady=(12, 6))
+        treewrap = tk.Frame(left, bg=PANEL)
+        treewrap.pack(fill="both", expand=True, padx=8, pady=(0, 10))
+        cols = ("name", "state", "latency", "msgs")
+        self.lp_tree = ttk.Treeview(treewrap, columns=cols, show="headings",
+                                    height=8)
+        for c, t, w, a in [("name", "Client", 90, "w"),
+                           ("state", "State", 100, "w"),
+                           ("latency", "Latency", 80, "center"),
+                           ("msgs", "Msgs", 60, "center")]:
+            self.lp_tree.heading(c, text=t)
+            self.lp_tree.column(c, width=w, minwidth=50, anchor=a,
+                                stretch=True)
+        self.lp_tree.tag_configure("off", foreground=MUTED)
+        self.lp_tree.tag_configure("on", foreground=OK)
+        self.lp_tree.tag_configure("auth", foreground=ACCENT)
+        vs = ttk.Scrollbar(treewrap, orient="vertical",
+                           command=self.lp_tree.yview)
+        self.lp_tree.configure(yscrollcommand=vs.set)
+        self.lp_tree.pack(side="left", fill="both", expand=True)
+        vs.pack(side="right", fill="y")
+        self.lp_tree.bind("<<TreeviewSelect>>", lambda e: self._lp_refresh_tools())
+
+        # Right: per-client tools + console.
+        right = card(body)
+        right.grid(row=0, column=1, sticky="nsew")
+        tk.Label(right, text="Selected client", bg=PANEL, fg=FG,
+                 font=ui(11, "bold")).pack(anchor="w", padx=14, pady=(12, 6))
+        tools = tk.Frame(right, bg=PANEL)
+        tools.pack(fill="x", padx=14)
+        for i, (label, act) in enumerate(
+                [("Connect", "connect"), ("Login", "login"),
+                 ("Ping", "ping"), ("Disc.", "disconnect")]):
+            b = self._btn(tools, label,
+                          lambda a=act: self._lp_client_action(a))
+            b.grid(row=0, column=i, sticky="ew", padx=2)
+            tools.grid_columnconfigure(i, weight=1)
+
+        sayrow = tk.Frame(right, bg=PANEL)
+        sayrow.pack(fill="x", padx=14, pady=(8, 0))
+        self.lp_say = tk.Entry(sayrow, bg=PANEL2, fg=FG, bd=0,
+                               insertbackground=FG, font=ui(10))
+        self.lp_say.pack(side="left", fill="x", expand=True, ipady=4,
+                         padx=(0, 6))
+        self.lp_say.insert(0, "hello")
+        self._btn(sayrow, "Say", lambda: self._lp_client_action("say")
+                  ).pack(side="left")
+
+        # Credentials for new clients.
+        creds = tk.Frame(right, bg=PANEL)
+        creds.pack(fill="x", padx=14, pady=(8, 0))
+        tk.Label(creds, text="User", bg=PANEL, fg=MUTED,
+                 font=ui(9)).pack(side="left")
+        self.lp_user = tk.Entry(creds, bg=PANEL2, fg=FG, bd=0, width=10,
                                 insertbackground=FG, font=ui(10))
-        self.lp_port.grid(row=1, column=0, padx=(0, 12), ipady=4)
-        self.lp_port.insert(0, "(auto)")
-
-        tk.Label(inner, text="User", bg=PANEL, fg=MUTED,
-                 font=ui(9)).grid(row=0, column=1, sticky="w")
-        self.lp_user = tk.Entry(inner, bg=PANEL2, fg=FG, bd=0, width=14,
-                                insertbackground=FG, font=ui(10))
-        self.lp_user.grid(row=1, column=1, padx=(0, 12), ipady=4)
+        self.lp_user.pack(side="left", padx=(4, 10), ipady=3)
         self.lp_user.insert(0, "demo")
-
-        tk.Label(inner, text="Password", bg=PANEL, fg=MUTED,
-                 font=ui(9)).grid(row=0, column=2, sticky="w")
-        self.lp_pass = tk.Entry(inner, bg=PANEL2, fg=FG, bd=0, width=14,
-                                insertbackground=FG, font=ui(10),
-                                show="*")
-        self.lp_pass.grid(row=1, column=2, padx=(0, 12), ipady=4)
+        tk.Label(creds, text="Pass", bg=PANEL, fg=MUTED,
+                 font=ui(9)).pack(side="left")
+        self.lp_pass = tk.Entry(creds, bg=PANEL2, fg=FG, bd=0, width=10,
+                                insertbackground=FG, font=ui(10), show="*")
+        self.lp_pass.pack(side="left", padx=(4, 0), ipady=3)
         self.lp_pass.insert(0, "demo")
 
-        self._btn(inner, "Login", self._lp_login, accent=True).grid(
-            row=1, column=3, padx=(0, 8))
-
-        tk.Label(inner, text="Say", bg=PANEL, fg=MUTED,
-                 font=ui(9)).grid(row=0, column=4, sticky="w")
-        self.lp_say = tk.Entry(inner, bg=PANEL2, fg=FG, bd=0, width=26,
-                               insertbackground=FG, font=ui(10))
-        self.lp_say.grid(row=1, column=4, padx=(0, 8), ipady=4)
-        self.lp_say.insert(0, "hello")
-        self._btn(inner, "Send", self._lp_say_send).grid(row=1, column=5,
-                                                         padx=(0, 8))
-        self._btn(inner, "Ping", self._lp_ping).grid(row=1, column=6,
-                                                     padx=(0, 8))
-        self._btn(inner, "Who", self._lp_who).grid(row=1, column=7)
-
-        self.lp_log = tk.Text(f, bg=PANEL, fg=FG, bd=0,
-                              font=mono(9), wrap="none",
+        tk.Label(right, text="Console", bg=PANEL, fg=MUTED,
+                 font=ui(9, "bold")).pack(anchor="w", padx=14, pady=(10, 2))
+        self.lp_log = tk.Text(right, bg=PANEL2, fg=FG, bd=0,
+                              font=mono(9), wrap="none", height=10,
                               highlightbackground=BORDER, highlightthickness=1,
                               state="disabled")
-        self.lp_log.pack(fill="both", expand=True)
+        self.lp_log.pack(fill="both", expand=True, padx=14, pady=(0, 12))
 
         self._lp_server = None
-        self._lp_client = None
         self._lp_queue = []
+        self._lp_clients = []          # list of dict: {name, client, state}
+        self._lp_counter = 0
+        self._lp_refresh_tree()
 
     # ---- local protocol actions -------------------------------------------
     def _lp_write(self, line):
@@ -1546,7 +1669,7 @@ class AokiHub(tk.Tk):
         self.lp_log.configure(state="disabled")
 
     def _lp_log(self, line):
-        """Thread-safe log entry: server threads call this.
+        """Thread-safe log entry: server/client threads call this.
 
         Tk widgets may only be touched from the main thread, so background
         threads append here and `_drain_proto_log` (driven by the UI tick)
@@ -1555,98 +1678,197 @@ class AokiHub(tk.Tk):
         self._lp_queue.append(line)
 
     def _drain_proto_log(self):
-        if not self._lp_queue or not hasattr(self, "lp_log"):
+        if not hasattr(self, "lp_log"):
             return
-        pending = self._lp_queue[:]
-        del self._lp_queue[:]
-        self.lp_log.configure(state="normal")
-        for line in pending:
-            self.lp_log.insert("end", str(line) + "\n")
-        self.lp_log.see("end")
-        self.lp_log.configure(state="disabled")
+        if self._lp_queue:
+            pending = self._lp_queue[:]
+            del self._lp_queue[:]
+            self.lp_log.configure(state="normal")
+            for line in pending:
+                self.lp_log.insert("end", str(line) + "\n")
+            self.lp_log.see("end")
+            self.lp_log.configure(state="disabled")
+        self._lp_update_stats()
 
+    def _lp_update_stats(self):
+        s = getattr(self._lp_server, "stats", None) if self._lp_server else None
+        if s and hasattr(self, "lp_stats"):
+            self.lp_stats.configure(
+                text="connections %d · logins %d · messages %d · rejected %d"
+                % (s["connections"], s["logins"], s["messages"], s["rejected"]))
+        if hasattr(self, "dash_clients"):
+            on = sum(1 for c in self._lp_clients
+                     if c["client"] and c["client"].connected)
+            self.dash_clients.configure(text=str(on))
+
+    # ---- server -----------------------------------------------------------
     def _lp_start(self):
         if self._lp_server and self._lp_server.running:
             self._lp_write("server already running")
             return
         self._lp_server = mock_proto.MockServer(log=self._lp_log)
-        ok, msg = self._lp_server.start()
+        try:
+            ok, msg = self._lp_server.start()
+        except OSError as exc:
+            self._lp_write("start failed: %s" % exc)
+            return
         if not ok:
             self._lp_write("start failed: " + msg)
             return
-        self.lp_port.delete(0, "end")
-        self.lp_port.insert(0, str(self._lp_server.port))
-        self.lp_status.configure(text="Mock server listening on 127.0.0.1:%d"
-                                      % self._lp_server.port, fg=OK)
+        self.lp_status.configure(
+            text="● listening on 127.0.0.1:%d" % self._lp_server.port, fg=OK)
         self._drain_proto_log()
 
     def _lp_stop(self):
         if self._lp_server and self._lp_server.running:
             self._lp_server.stop()
-        self.lp_status.configure(text="Mock server stopped — 127.0.0.1 only",
+        for c in self._lp_clients:
+            if c["client"]:
+                c["client"].close()
+            c["client"] = None
+            c["state"] = "offline"
+        self.lp_status.configure(text="● server stopped — 127.0.0.1 only",
                                  fg=MUTED)
+        self._lp_refresh_tree()
 
-    def _lp_connect(self):
+    # ---- clients ----------------------------------------------------------
+    def _lp_add_client(self):
+        self._lp_counter += 1
+        self._lp_clients.append({"name": "client%d" % self._lp_counter,
+                                 "client": None, "state": "offline",
+                                 "latency": "—", "msgs": 0})
+        self._lp_refresh_tree()
+
+    def _selected_lp_client(self):
+        sel = self.lp_tree.selection()
+        if not sel:
+            return None
+        idx = int(sel[0])
+        if 0 <= idx < len(self._lp_clients):
+            return idx
+        return None
+
+    def _lp_refresh_tools(self):
+        pass  # stateless buttons read the selection at click time
+
+    def _lp_refresh_tree(self):
+        if not hasattr(self, "lp_tree"):
+            return
+        sel_idx = self._selected_lp_client()
+        for i in self.lp_tree.get_children():
+            self.lp_tree.delete(i)
+        for idx, c in enumerate(self._lp_clients):
+            state = c["state"]
+            tag = ("auth" if state == "logged in"
+                   else "on" if state == "connected" else "off")
+            self.lp_tree.insert("", "end", iid=str(idx), tags=(tag,),
+                                values=(c["name"], state, c["latency"], c["msgs"]))
+        if sel_idx is not None and str(sel_idx) in self.lp_tree.get_children():
+            self.lp_tree.selection_set(str(sel_idx))
+        self._lp_update_stats()
+
+    def _lp_require_server(self):
         if not (self._lp_server and self._lp_server.running):
             self._lp_write("start the server first")
-            return
-        self._lp_client = mock_proto.MockClient()
-        try:
-            ok, msg = self._lp_client.connect(port=self._lp_server.port)
-        except OSError as exc:
-            self._lp_write("connect failed: %s" % exc)
-            return
-        self._lp_write(msg)
+            return False
+        return True
 
-    def _lp_disconnect(self):
-        if self._lp_client:
-            self._lp_client.close()
-            self._lp_write("disconnected")
+    def _lp_do_connect(self, c):
+        if not self._lp_require_server():
+            return
+        if c["client"] and c["client"].connected:
+            self._lp_write("%s already connected" % c["name"])
+            return
+        client = mock_proto.MockClient()
+        try:
+            ok, msg = client.connect(port=self._lp_server.port)
+        except OSError as exc:
+            self._lp_write("%s connect failed: %s" % (c["name"], exc))
+            return
+        c["client"] = client
+        c["state"] = "connected"
+        c["latency"] = "—"
+        self._lp_write("%s: %s" % (c["name"], msg))
+        self._lp_refresh_tree()
 
-    def _lp_login(self):
-        if not (self._lp_client and self._lp_client.connected):
-            self._lp_write("connect first")
+    def _lp_do_login(self, c):
+        if not (c["client"] and c["client"].connected):
+            self._lp_write("%s: connect first" % c["name"])
+            return
+        user = self.lp_user.get().strip() or "demo"
+        try:
+            ok, msg = c["client"].login(user, self.lp_pass.get())
+        except OSError as exc:
+            self._lp_write("%s login failed: %s" % (c["name"], exc))
+            return
+        c["state"] = "logged in" if ok else "connected"
+        c["msgs"] += 1
+        self._lp_write("%s: %s" % (c["name"], ("ok: " if ok else "denied: ") + str(msg)))
+        self._lp_refresh_tree()
+
+    def _lp_do_ping(self, c):
+        if not (c["client"] and c["client"].connected):
+            self._lp_write("%s: connect first" % c["name"])
+            return
+        t0 = time.monotonic()
+        try:
+            ok, msg = c["client"].ping()
+        except OSError as exc:
+            self._lp_write("%s ping failed: %s" % (c["name"], exc))
+            return
+        ms = (time.monotonic() - t0) * 1000.0
+        c["latency"] = "%.1f ms" % ms
+        c["msgs"] += 1
+        self._lp_write("%s: %s" % (c["name"], ("pong tick=%s" % msg) if ok else str(msg)))
+        self._lp_refresh_tree()
+
+    def _lp_do_say(self, c):
+        if not (c["client"] and c["client"].connected):
+            self._lp_write("%s: connect first" % c["name"])
             return
         try:
-            ok, msg = self._lp_client.login(self.lp_user.get().strip(),
-                                            self.lp_pass.get())
+            ok, msg = c["client"].say(self.lp_say.get())
         except OSError as exc:
-            self._lp_write("login failed: %s" % exc)
+            self._lp_write("%s say failed: %s" % (c["name"], exc))
             return
-        self._lp_write(("ok: " if ok else "denied: ") + str(msg))
+        c["msgs"] += 1
+        self._lp_write("%s: %s" % (c["name"], msg))
+        self._lp_refresh_tree()
 
-    def _lp_ping(self):
-        if not (self._lp_client and self._lp_client.connected):
-            self._lp_write("connect first")
-            return
-        try:
-            ok, msg = self._lp_client.ping()
-        except OSError as exc:
-            self._lp_write("ping failed: %s" % exc)
-            return
-        self._lp_write(("pong tick=%s" % msg) if ok else str(msg))
+    def _lp_do_disconnect(self, c):
+        if c["client"]:
+            c["client"].close()
+        c["client"] = None
+        c["state"] = "offline"
+        c["latency"] = "—"
+        self._lp_write("%s: disconnected" % c["name"])
+        self._lp_refresh_tree()
 
-    def _lp_say_send(self):
-        if not (self._lp_client and self._lp_client.connected):
-            self._lp_write("connect first")
+    def _lp_client_action(self, action):
+        idx = self._selected_lp_client()
+        if idx is None:
+            self._lp_write("select a client first")
             return
-        try:
-            ok, msg = self._lp_client.say(self.lp_say.get())
-        except OSError as exc:
-            self._lp_write("say failed: %s" % exc)
-            return
-        self._lp_write(str(msg))
+        c = self._lp_clients[idx]
+        fn = {"connect": self._lp_do_connect, "login": self._lp_do_login,
+              "ping": self._lp_do_ping, "say": self._lp_do_say,
+              "disconnect": self._lp_do_disconnect}[action]
+        fn(c)
 
-    def _lp_who(self):
-        if not (self._lp_client and self._lp_client.connected):
-            self._lp_write("connect first")
-            return
-        try:
-            ok, msg = self._lp_client.who()
-        except OSError as exc:
-            self._lp_write("who failed: %s" % exc)
-            return
-        self._lp_write("online: " + (", ".join(msg) if ok and msg else str(msg)))
+    def _lp_connect_all(self):
+        for c in self._lp_clients:
+            if not (c["client"] and c["client"].connected):
+                self._lp_do_connect(c)
+
+    def _lp_login_all(self):
+        for c in self._lp_clients:
+            if c["client"] and c["client"].connected:
+                self._lp_do_login(c)
+
+    def _lp_disconnect_all(self):
+        for c in self._lp_clients:
+            if c["client"]:
+                self._lp_do_disconnect(c)
 
     # --------------------------- protocol primer ----------------------------
 
