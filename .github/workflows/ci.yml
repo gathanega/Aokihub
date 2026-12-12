@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    name: Validate rules, scripts and app
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install yara-python pefile
+
+      - name: Validate YARA rules compile
+        run: |
+          python -c "import yara; yara.compile(filepath='detection/lucifer_v289.yar'); print('lucifer_v289.yar OK')"
+          python -c "import yara; yara.compile(filepath='detection/themida_growtopia_rewritten.yar'); print('themida_growtopia_rewritten.yar OK')"
+
+      - name: Byte-compile Python sources
+        run: |
+          python -m py_compile aokihub/app.py
+          python -m py_compile examples/yara_scan.py
+          python -m py_compile examples/detect.py
+
+      - name: Smoke-run the detector on the repo
+        run: python examples/detect.py .
+
+      - name: PowerShell syntax check (quarantine helper)
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("tools/quarantine-lucifer.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+          Write-Host "quarantine-lucifer.ps1 OK"
