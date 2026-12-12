@@ -1,7 +1,10 @@
 # Runtime dependencies for the detection examples.
 # The aokihub app uses only the Python standard library, plus lupa for the
 # Workers/Scripts Lua sandbox.
+# Login Lab (aokihub/login_core.py, accounts.py) prefers argon2-cffi for
+# password hashing; without it, it falls back to stdlib PBKDF2-HMAC-SHA256.
 
 yara-python>=4.5
 pefile>=2024.8.26
 lupa>=2.5
+argon2-cffi>=23.1

@@ -23,6 +23,10 @@ produced from a **static, read-only** triage of the risky third-party
 | `aokihub/mock_proto.py` | Loopback-only mock protocol (framing, dispatch, auth) |
 | `aokihub/fuzz.py` | Malformed-frame fuzzer for the mock server |
 | `aokihub/proto_docs.py` | Protocol primer text (documentation, no client) |
+| `aokihub/accounts.py` | Login Lab: SQLite account store, hashing, tokens, lockout |
+| `aokihub/auth_proto.py` | Login Lab: loopback-only mock auth handshake (server + client) |
+| `aokihub/login_core.py` | Login Lab: client login state machine + token persistence |
+| `aokihub/login_gui.py` | Login Lab: Tkinter login/register/lobby/Lua GUI |
 | `aokihub/sim.py` | Local grid simulation (arena, robots, A* pathfinding) |
 | `aokihub/lua_engine.py` | Sandboxed Lua runtime (lupa) for the Simulation/Workers/Scripts pages |
 | `aokihub/workers.py` | Local multi-worker job host |
@@ -74,6 +78,18 @@ produced from a **static, read-only** triage of the risky third-party
 
 ### Detection
 ![Detection](docs/screenshots/11-detection.png)
+
+### Login Lab — login
+![Login Lab login](docs/screenshots/13-login.png)
+
+### Login Lab — lobby
+![Login Lab lobby](docs/screenshots/14-login-lobby.png)
+
+### Login Lab — register (live validation)
+![Login Lab register](docs/screenshots/15-register.png)
+
+### Login Lab — Lua panel
+![Login Lab Lua panel](docs/screenshots/16-lua-panel.png)
 
 ---
 
@@ -128,7 +144,7 @@ length cap, opcode gating on session state, a per-session token, and bounded
 payload readers.
 
 ```powershell
-python -m pytest tests -q     # 24 tests: sandbox + protocol + fuzzer
+python -m pytest tests -q     # 49 tests: sandbox + protocol + fuzzer + auth
 python aokihub/fuzz.py        # standalone fuzz run
 ```
 
@@ -145,6 +161,78 @@ protocol-independent. You can learn them here; you cannot get banned doing it.
 ```
 aokihub → Start server → Connect → Ping (refused) → Login demo/demo → Say → Who
 ```
+
+### Login Lab (`login_gui.py`)
+
+A self-contained **mock login surface** on `127.0.0.1` that mimics a game login
+UX — handshake, states, errors, a lobby — without any real protocol, address or
+connection path. Nothing here talks to Growtopia or any external host.
+
+```powershell
+cd aokihub
+python login_gui.py
+```
+
+**Login flow.** The client state machine is
+`DISCONNECTED → CONNECTED → AUTHENTICATING → LOGGED_IN → IN_WORLD`. The
+handshake is ordered: `hello → version check → auth request → auth result →
+enter world`. Bad input produces a specific, mapped error code:
+
+| Code | Meaning |
+|---|---|
+| `E_UNKNOWN_ACCOUNT` | no such GrowID |
+| `E_WRONG_PASSWORD` | password mismatch |
+| `E_ALREADY_LOGGED_IN` | the account already has a live session |
+| `E_BANNED` | account is disabled |
+| `E_LOCKED_OUT` | too many failed attempts (temporary) |
+| `E_TOKEN_EXPIRED` | saved/refreshed token is no longer valid |
+
+**Storage.** `accounts.py` uses SQLite; passwords are hashed (argon2id, with a
+stdlib PBKDF2-HMAC-SHA256 fallback so a bare install still works) and the
+algorithm is stored with the digest. "Remember me" persists a **token** (with
+expiry, refresh and revoke) — never the password.
+
+**GUI.** GrowID + masked password with a **show/hide** toggle; **Login**,
+**Guest** and **Register**; a register form with **live validation**
+(✓ / mismatch); **Remember me** and **Auto-login on start**; a status bar with
+the connection state and mapped error text; buttons disabled while
+authenticating (with a spinner); a **lobby** view showing username/state and a
+**Logout**; a **collapsible live event log**; and a **Lua panel** (script box,
+file picker, Run/Stop, output). Network and Lua run **off the UI thread**.
+
+**Lua API.** Scripts drive the **same** core the GUI does, so state stays in
+sync. The sandbox has no `os`, `io` or `require`, and enforces instruction and
+time limits. Every host function is wrapped in a Lua closure, so neither
+`__globals__` nor `__self__` is reachable from a script (0 leaks across all 19
+host callables — see `docs/aokihub_rea.md` §7.4):
+
+```lua
+client.connect()                 client.get_state()
+client.register(user, pass)      client.on_event(name, fn)
+client.login(user, pass)         client.sleep(ms)
+client.guest(name)               client.logout()
+```
+
+Events: `on_connected`, `on_login_success`, `on_login_failed(reason)`,
+`on_disconnect`, `on_message`. See
+`aokihub/scripts/login_and_greet.lua`, `auto_reconnect.lua` (retry limit) and
+`two_accounts.lua` (two independent sessions on separate ports).
+
+**Design decisions.** Loopback is enforced in code (`AuthTransport` refuses any
+non-loopback host); the mock auth handshake is a *separate* module
+(`auth_proto.py`) reusing `mock_proto`'s framing, so the existing fuzzer/tests
+are unaffected; distinct `E_UNKNOWN_ACCOUNT` / `E_WRONG_PASSWORD` codes are kept
+on purpose for teaching (enumeration caveat documented); and "two accounts at
+once" is honest — `client.session(port)` returns an independent core + transport
+rather than pretending a single core is multi-session.
+
+**Tests.**
+```powershell
+python -m pytest tests -q     # 49 tests: sandbox + protocol + fuzzer + auth
+```
+`tests/test_auth.py` covers valid login, wrong password, lockout, token expiry,
+token reuse after logout, concurrent sessions, and GUI-to-core logic (form
+validation and state→UI mapping, headless).
 
 ### Items page (`items.dat`)
 
@@ -172,7 +260,8 @@ Download `releases/aokihub.exe` and run it. No install needed.
 ### Run from source
 ```powershell
 cd aokihub
-python app.py
+python app.py        # the main aokihub app
+python login_gui.py  # the Login Lab (mock login surface)
 ```
 
 ### Rebuild the .exe

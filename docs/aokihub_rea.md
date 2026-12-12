@@ -273,3 +273,74 @@ grid, pathfinding, timers, item database) already exist in aokihub.
   chain `fn.__self__ → __class__ → __mro__ → builtins` is the standard CPython
   breakout. Python-level `__getattr__` cannot defend against lupa's C-level
   attribute access — only *not exposing a callable at all* worked.
+
+---
+
+## 7. Login Lab — a loopback-only mock login surface
+
+`aokihub/login_gui.py` adds a **Login Lab**: a self-contained login practice
+surface that mimics a game login UX without any real protocol, address or
+connection path. It is deliberately **not** a congruence to any existing
+product — it is an original, local design.
+
+### 7.1 Modules
+
+| File | Role |
+|---|---|
+| `accounts.py` | SQLite account store; argon2id (→ PBKDF2-SHA256 fallback) password hashing; token issue/verify/refresh/revoke; lockout; error codes |
+| `auth_proto.py` | Switchboard handshake over `mock_proto`'s framing; **loopback-only** server + transport |
+| `login_core.py` | Client state machine `DISCONNECTED → CONNECTED → AUTHENTICATING → LOGGED_IN → IN_WORLD`; token-only persistence |
+| `login_gui.py` | Tkinter UI (Login/Register tabs, status bar, lobby, collapsible log, Lua panel) |
+
+`mock_proto.py` is untouched; `auth_proto` reuses its framing/`Reader`/length
+cap as a **separate** handshake, so the existing fuzzer/tests keep passing.
+
+### 7.2 What is enforced (proven)
+
+- **Loopback only.** `AuthTransport` raises `ValueError` for any host that is
+  not `127.0.0.1`/`localhost`, before a socket is created. No external address
+  exists anywhere in the code.
+- **No plaintext at rest.** Passwords are hashed; the algorithm is stored
+  alongside the digest so both argon2id and the PBKDF2 fallback verify.
+- **Tokens, not passwords.** "Remember me" persists a **token** with expiry;
+  refresh extends it, revoke kills it, and a token is rejected after logout
+  (reuse probe returns `E_TOKEN_EXPIRED`/revoked).
+- **Account enumeration is surfaced, not hidden.** `E_UNKNOWN_ACCOUNT` and
+  `E_WRONG_PASSWORD` are distinct on purpose for teaching; the caveat is
+  documented at `accounts.login`.
+- **Threading contract.** Core listeners push to a `queue.Queue`; Tk is touched
+  only by `_pump` (via `after`). Network and Lua both run off the UI thread.
+- **One-shot Lua.** The login Lua worker runs the script body, drains queued
+  events, and exits (`worker.one_shot = True`), so the Run button re-enables.
+
+### 7.3 What it deliberately does not do
+
+The real Growtopia protocol is **not** reproduced, and no code here can talk to
+a live server. There is no packet format, encryption, endpoint or client that
+would connect to the game. See §4 "What I will not replicate" — the same
+boundary applies to this surface.
+
+### 7.4 Sandbox hardening found while adding the Login Lab (F-6)
+
+Exposing the new `client` table surfaced a *class* of leak that already existed
+on `print` / `file.read` / `worker.*`: those were bound methods or lambdas, so
+`print.__self__` reached the `Sandbox` object and `client.login.__globals__`
+reached the whole `lua_engine` module namespace — including `os` and `open`.
+That is the same F-4 escape, just through a different attribute.
+
+Fix: **wrap every host callable in a Lua closure** that captures the Python
+function as an *upvalue*:
+
+```python
+self._wrap = self.lua.eval("function(fn) return function(...) return fn(...) end end")
+g.print = self._wrap(self._print)
+```
+
+Lua now only ever holds a Lua function. `fn.__globals__`, `fn.__self__`,
+`fn.__dict__` and `fn.__class__` are all *unreachable* (the function object lives
+only in the closure's upvalue, and `debug.getupvalue` is gone because `debug`
+is nil). Probe across all 19 host callables (`print`, `file.*`, `worker.*`,
+`client.*`, sim/robot methods): **0 leaks**, while calls still work.
+
+`tests/test_sandbox.py::test_host_callables_expose_no_python_surface` and
+`test_client_binding_exposes_no_python_surface` lock this in.

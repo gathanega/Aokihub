@@ -40,6 +40,10 @@ jobs:
           python -m py_compile aokihub/mock_proto.py
           python -m py_compile aokihub/fuzz.py
           python -m py_compile aokihub/proto_docs.py
+          python -m py_compile aokihub/accounts.py
+          python -m py_compile aokihub/auth_proto.py
+          python -m py_compile aokihub/login_core.py
+          python -m py_compile aokihub/login_gui.py
           python -m py_compile examples/yara_scan.py
           python -m py_compile examples/detect.py
 

@@ -107,7 +107,8 @@ class _StopGuard:
 class Sandbox:
     """One isolated Lua state bound to one worker (and optionally one robot)."""
 
-    def __init__(self, worker, scripts_dir, log_fn, simulation=None, robot=None):
+    def __init__(self, worker, scripts_dir, log_fn, simulation=None, robot=None,
+                 login_core=None):
         if not HAVE_LUA:
             raise RuntimeError("Lua runtime unavailable (pip install lupa)")
         self.worker = worker
@@ -115,6 +116,7 @@ class Sandbox:
         self.log_fn = log_fn
         self.simulation = simulation
         self.robot = robot
+        self.login_core = login_core
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self._timers = {}
         self._next_timer = 1
@@ -124,9 +126,18 @@ class Sandbox:
         self._stopflag = None
         self._hook_fn = None
         self._watching = False
+        self._login_listener = None
+        # A Lua-side wrapper that turns any Python callable into a Lua closure
+        # which holds it as an *upvalue*. Lua never sees the Python function
+        # object, so `fn.__globals__` / `fn.__self__` are unreachable — this
+        # closes the F-4 class of leak for every host API below.
+        self._wrap = self.lua.eval(
+            "function(fn) return function(...) return fn(...) end end")
         self._install()
         if self.simulation is not None:
             self.simulation.subscribe(self)
+        if self.login_core is not None:
+            self._install_login_binding()
 
     # ----------------------------- setup ---------------------------------
     def _install(self):
@@ -134,14 +145,14 @@ class Sandbox:
         # Capture the real debug library before we null it out: the stop guard
         # needs debug.sethook, but scripts must never see `debug`.
         self._debug_lib = g.debug
-        g.print = self._print
-        g.log = self._log
-        g.sleep = self._sleep
-        g.now = self.now
-        g.after = self._after
-        g.every = self._every
-        g.stopTimer = self._stop_timer
-        g.aokihubVersion = lambda: APP_VERSION
+        g.print = self._wrap(self._print)
+        g.log = self._wrap(self._log)
+        g.sleep = self._wrap(self._sleep)
+        g.now = self._wrap(self.now)
+        g.after = self._wrap(self._after)
+        g.every = self._wrap(self._every)
+        g.stopTimer = self._wrap(self._stop_timer)
+        g.aokihubVersion = self._wrap(lambda: APP_VERSION)
         g.worker = self._worker_table()
         g.file = self._file_table()
         if self.simulation is not None:
@@ -156,52 +167,155 @@ class Sandbox:
         t = self.lua.table()
         t["name"] = self.worker.name
         t["id"] = self.worker.worker_id
-        t["log"] = self._log
-        t["progress"] = self.worker.set_progress
-        t["setProgress"] = self.worker.set_progress
-        t["set_status"] = self.worker.set_status
-        t["setStatus"] = self.worker.set_status
+        t["log"] = self._wrap(self._log)
+        t["progress"] = self._wrap(self.worker.set_progress)
+        t["setProgress"] = self._wrap(self.worker.set_progress)
+        t["set_status"] = self._wrap(self.worker.set_status)
+        t["setStatus"] = self._wrap(self.worker.set_status)
         return t
 
     def _file_table(self):
         t = self.lua.table()
-        t["read"] = self._file_read
-        t["write"] = self._file_write
+        t["read"] = self._wrap(self._file_read)
+        t["write"] = self._wrap(self._file_write)
         return t
+
+    # ------------------------- login client API --------------------------
+    def _install_login_binding(self):
+        """Expose a sandboxed `client` table bound to the shared LoginCore.
+
+        The table is the *only* way Lua touches the network layer, and it
+        delegates every call to the same LoginCore the GUI uses, so state never
+        diverges. The core's own transport refuses non-loopback hosts, so a
+        script cannot repoint it even if it tries.
+
+        `client.session(port)` returns an *independent* session (its own
+        LoginCore + transport) so a script can hold more than one account at a
+        time. The primary `client.*` verbs remain bound to the GUI's core.
+        """
+        g = self.lua.globals()
+        t = self._client_table(self.login_core)
+        g.client = t
+        # Bridge core events into the Lua listener list.
+        self._login_listener = self._on_core_event
+        self.login_core.add_listener(self._login_listener)
+        self._extra_sessions = []
+
+    def _client_table(self, core):
+        t = self.lua.table()
+        t["connect"] = self._wrap(lambda *a: self._session_connect(core, *a))
+        t["register"] = self._wrap(lambda *a: self._session_register(core, *a))
+        t["login"] = self._wrap(lambda *a: self._session_login(core, *a))
+        t["guest"] = self._wrap(lambda *a: self._session_guest(core, *a))
+        t["logout"] = self._wrap(lambda *a: self._session_logout(core, *a))
+        t["get_state"] = self._wrap(lambda *a: core.state)
+        t["on_event"] = self._wrap(self._client_on_event)
+        t["sleep"] = self._wrap(self._sleep)
+        t["session"] = self._wrap(lambda *a: self._client_new_session(*a))
+        return t
+
+    def _client_new_session(self, port=None):
+        """Create an independent LoginCore, optionally auto-connected."""
+        try:
+            import login_core as _lc
+        except Exception as exc:  # pragma: no cover
+            self.log_fn("error", "could not import login_core: %s" % exc)
+            return None
+        core = _lc.LoginCore(config_path=self.login_core.config_path + ".session",
+                             log=lambda lvl, m: self.log_fn(lvl, m))
+        self._extra_sessions.append(core)
+        sub = self._client_table(core)
+        if port is not None:
+            self._session_connect(core, port)
+        return sub
+
+    def _session_connect(self, core, *args):
+        if not args:
+            return False, "port required"
+        try:
+            port = int(args[-1])
+        except (TypeError, ValueError):
+            return False, "invalid port"
+        code, msg = core.connect(port, wait=True)
+        return code == 0, msg
+
+    def _session_register(self, core, user=None, passwd=None, *rest):
+        code, msg = core.register(str(user), str(passwd), wait=True)
+        return code == 0, msg
+
+    def _session_login(self, core, user=None, passwd=None, *rest):
+        code, msg = core.login(str(user), str(passwd), wait=True)
+        return code == 0, msg
+
+    def _session_guest(self, core, name=None, *rest):
+        code, msg = core.guest(wait=True)
+        return code == 0, msg
+
+    def _session_logout(self, core, *args):
+        code, msg = core.logout(wait=True)
+        return code == 0, msg
+
+    def _on_core_event(self, event, payload):
+        self.push_event(event, payload)
+
+    def _client_get_state(self, *args):
+        return self.login_core.state
+
+    def _client_on_event(self, name, fn):
+        self._listeners.setdefault(str(name), []).append(fn)
+        return True
+
+    def _close_sessions(self):
+        for core in getattr(self, "_extra_sessions", []):
+            try:
+                core.disconnect()
+            except Exception:
+                pass
+        if getattr(self, "_extra_sessions", None):
+            self._extra_sessions.clear()
+        # Stop receiving events from the shared core once this sandbox is gone.
+        listener = getattr(self, "_login_listener", None)
+        if listener is not None and self.login_core is not None:
+            try:
+                self.login_core.remove_listener(listener)
+            except Exception:
+                pass
+            self._login_listener = None
 
     # -------------------------- simulation API ---------------------------
     def _install_sim(self, g):
-        g.getRobots = self._lua_get_robots
-        g.getRobot = self._lua_get_robot
-        g.addRobot = self._lua_add_robot
-        g.removeRobot = self._lua_remove_robot
-        g.getTile = self._lua_get_tile
-        g.isWalkable = self._lua_is_walkable
-        g.simWidth = lambda *a: self.simulation.arena.width
-        g.simHeight = lambda *a: self.simulation.arena.height
-        g.getInventory = self._lua_inventory
-        g.listen = self._lua_listen
-        g.unlisten = self._lua_unlisten
+        g.getRobots = self._wrap(self._lua_get_robots)
+        g.getRobot = self._wrap(self._lua_get_robot)
+        g.addRobot = self._wrap(self._lua_add_robot)
+        g.removeRobot = self._wrap(self._lua_remove_robot)
+        g.getTile = self._wrap(self._lua_get_tile)
+        g.isWalkable = self._wrap(self._lua_is_walkable)
+        g.simWidth = self._wrap(lambda *a: self.simulation.arena.width)
+        g.simHeight = self._wrap(lambda *a: self.simulation.arena.height)
+        g.getInventory = self._wrap(self._lua_inventory)
+        g.listen = self._wrap(self._lua_listen)
+        g.unlisten = self._wrap(self._lua_unlisten)
         g.robot = self._robot_table(self.robot) if self.robot is not None else None
 
     def _robot_table(self, robot):
+        w = self._wrap
         t = self.lua.table()
         t["name"] = robot.name
         # Methods accept an optional leading self, so both robot.m(...) and
         # robot:m(...) work.
-        t["getX"] = lambda *a: robot.x
-        t["getY"] = lambda *a: robot.y
-        t["move"] = lambda *a: self._robot_move(robot, int(a[-2]), int(a[-1]))
-        t["moveTile"] = lambda *a: self._robot_move(robot, int(a[-2]), int(a[-1]))
-        t["moveTo"] = lambda *a: self._robot_move_rel(robot, int(a[-2]), int(a[-1]))
-        t["walkTo"] = lambda *a: self._robot_find_path(robot, int(a[-2]), int(a[-1]))
-        t["findPath"] = lambda *a: self._robot_find_path(robot, int(a[-2]), int(a[-1]))
-        t["place"] = lambda *a: self._robot_place(robot, int(a[-3]), int(a[-2]), int(a[-1]))
-        t["punch"] = lambda *a: self._robot_punch(robot, int(a[-2]), int(a[-1]))
-        t["say"] = lambda *a: self._robot_say(robot, str(a[-1]))
-        t["getInventory"] = lambda *a: self._inventory_table(robot)
-        t["itemCount"] = lambda *a: robot.item_count(int(a[-1]))
-        t["addItem"] = lambda *a: (robot.add_item(int(a[-2]), int(a[-1])), True)[1]
+        t["getX"] = w(lambda *a: robot.x)
+        t["getY"] = w(lambda *a: robot.y)
+        t["move"] = w(lambda *a: self._robot_move(robot, int(a[-2]), int(a[-1])))
+        t["moveTile"] = w(lambda *a: self._robot_move(robot, int(a[-2]), int(a[-1])))
+        t["moveTo"] = w(lambda *a: self._robot_move_rel(robot, int(a[-2]), int(a[-1])))
+        t["walkTo"] = w(lambda *a: self._robot_find_path(robot, int(a[-2]), int(a[-1])))
+        t["findPath"] = w(lambda *a: self._robot_find_path(robot, int(a[-2]), int(a[-1])))
+        t["place"] = w(lambda *a: self._robot_place(robot, int(a[-3]), int(a[-2]), int(a[-1])))
+        t["punch"] = w(lambda *a: self._robot_punch(robot, int(a[-2]), int(a[-1])))
+        t["say"] = w(lambda *a: self._robot_say(robot, str(a[-1])))
+        t["getInventory"] = w(lambda *a: self._inventory_table(robot))
+        t["itemCount"] = w(lambda *a: robot.item_count(int(a[-1])))
+        t["addItem"] = w(lambda *a: (robot.add_item(int(a[-2]), int(a[-1])), True)[1])
         return t
 
     def _lua_get_robots(self):
