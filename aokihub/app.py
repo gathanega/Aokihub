@@ -1,0 +1,642 @@
+#!/usr/bin/env python3
+"""
+aokihub - a clean, offline, black-themed planning utility.
+
+This is an ORIGINAL, benign application. It:
+  * does NOT control, inject into, or automate any game client
+  * does NOT use the network
+  * does NOT collect or store credentials
+  * only reads a local JSON config you point it at, and keeps local notes/tasks
+
+It exists as a safe replacement for the risky "Lucifer" tooling: a catalog
+browser, a local task planner with countdowns, a countdown timer, and notes.
+"""
+
+import json
+import os
+import sys
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+
+if getattr(sys, "frozen", False):
+    APP_DIR = os.path.dirname(sys.executable)
+    BUNDLE_DIR = getattr(sys, "_MEIPASS", APP_DIR)
+else:
+    APP_DIR = os.path.dirname(os.path.abspath(__file__))
+    BUNDLE_DIR = APP_DIR
+
+
+def _data_dir():
+    """Writable location for state/notes (works next to the exe or in %LOCALAPPDATA%)."""
+    if getattr(sys, "frozen", False):
+        base = os.path.join(os.environ.get("LOCALAPPDATA", APP_DIR), "aokihub")
+    else:
+        base = APP_DIR
+    try:
+        os.makedirs(base, exist_ok=True)
+    except Exception:
+        base = APP_DIR
+    return base
+
+
+DATA_DIR = _data_dir()
+STATE_FILE = os.path.join(DATA_DIR, "aokihub_state.json")
+NOTES_FILE = os.path.join(DATA_DIR, "aokihub_notes.txt")
+
+# ------------------------------- theme -------------------------------------
+BG      = "#08080a"
+SIDEBAR = "#0f0f12"
+PANEL   = "#141418"
+PANEL2  = "#1c1c22"
+BORDER  = "#26262e"
+FG      = "#ececf1"
+MUTED   = "#8b8b96"
+ACCENT  = "#ff2d55"
+ACCENT2 = "#ff5c7a"
+OK      = "#31d07a"
+WARN    = "#ffb020"
+
+TASK_TYPES = ["Farm", "Plant", "Splice", "Rotation", "Harvest", "Other"]
+
+CATALOG_CANDIDATES = [
+    os.path.join(BUNDLE_DIR, "pack.json"),
+    os.path.join(APP_DIR, "pack.json"),
+    os.path.join(DATA_DIR, "pack.json"),
+]
+
+
+def card(parent, **kw):
+    return tk.Frame(parent, bg=PANEL, highlightbackground=BORDER,
+                    highlightthickness=1, bd=0, **kw)
+
+
+class AokiHub(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("aokihub")
+        self.geometry("1120x700")
+        self.minsize(940, 580)
+        self.configure(bg=BG)
+
+        self.state = self._load_state()
+        self.packs = []
+        self.catalog_path = self.state.get("last_catalog", "")
+
+        self.planner_running = False
+
+        self._timer_total = 0
+        self._timer_left = 0
+        self._timer_running = False
+        self._timer_job = None
+
+        self._setup_style()
+        self._build_layout()
+        self._load_notes()
+        self._autodiscover_catalog()
+        self._show_page("dashboard")
+        self.after(1000, self._tick)
+
+    # ----------------------------- styling ----------------------------------
+    def _setup_style(self):
+        style = ttk.Style(self)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure(".", background=BG, foreground=FG,
+                        fieldbackground=PANEL2, bordercolor=BORDER,
+                        focuscolor=ACCENT, font=("Segoe UI", 10))
+        style.configure("TCombobox", fieldbackground=PANEL2, background=PANEL2,
+                        foreground=FG, arrowcolor=FG, selectbackground=PANEL2,
+                        selectforeground=FG)
+        style.map("TCombobox",
+                  fieldbackground=[("readonly", PANEL2)],
+                  foreground=[("readonly", FG)])
+        style.configure("Treeview", background=PANEL, fieldbackground=PANEL,
+                        foreground=FG, bordercolor=BORDER, rowheight=27,
+                        borderwidth=0)
+        style.configure("Treeview.Heading", background=PANEL2, foreground=MUTED,
+                        relief="flat", font=("Segoe UI Semibold", 10))
+        style.map("Treeview",
+                  background=[("selected", ACCENT)],
+                  foreground=[("selected", "#ffffff")])
+        style.map("Treeview.Heading", background=[("active", PANEL2)])
+        style.configure("TScrollbar", background=PANEL2, troughcolor=BG,
+                        bordercolor=BG, arrowcolor=MUTED)
+        style.configure("TSpinbox", fieldbackground=PANEL2, foreground=FG,
+                        arrowcolor=FG, background=PANEL2)
+
+    # ----------------------------- layout -----------------------------------
+    def _build_layout(self):
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+
+        side = tk.Frame(self, bg=SIDEBAR, width=224)
+        side.grid(row=0, column=0, sticky="ns")
+        side.grid_propagate(False)
+
+        brand = tk.Frame(side, bg=SIDEBAR)
+        brand.pack(fill="x", padx=20, pady=(22, 18))
+        tk.Label(brand, text="aokihub", bg=SIDEBAR, fg=ACCENT,
+                 font=("Segoe UI Semibold", 20)).pack(anchor="w")
+        tk.Label(brand, text="offline planner", bg=SIDEBAR, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(anchor="w")
+
+        self.nav_buttons = {}
+        for name, label in [("dashboard", "Dashboard"), ("catalog", "Catalog"),
+                            ("planner", "Planner"), ("timers", "Timers"),
+                            ("notes", "Notes"), ("about", "About")]:
+            b = tk.Button(side, text="  " + label, anchor="w", bd=0,
+                          bg=SIDEBAR, fg=MUTED, activebackground=PANEL2,
+                          activeforeground=FG, font=("Segoe UI", 11),
+                          padx=14, pady=9, cursor="hand2",
+                          command=lambda n=name: self._show_page(n))
+            b.pack(fill="x", padx=10, pady=1)
+            self.nav_buttons[name] = b
+
+        tk.Label(side, text="v1.0  •  local only  •  no network", bg=SIDEBAR,
+                 fg="#55555f", font=("Segoe UI", 8)).pack(side="bottom",
+                                                          pady=14)
+
+        self.main = tk.Frame(self, bg=BG)
+        self.main.grid(row=0, column=1, sticky="nsew", padx=22, pady=20)
+
+        self.pages = {}
+        for name, builder in [("dashboard", self._page_dashboard),
+                              ("catalog", self._page_catalog),
+                              ("planner", self._page_planner),
+                              ("timers", self._page_timers),
+                              ("notes", self._page_notes),
+                              ("about", self._page_about)]:
+            f = tk.Frame(self.main, bg=BG)
+            f.grid(row=0, column=0, sticky="nsew")
+            self.pages[name] = f
+            builder(f)
+
+    def _show_page(self, name):
+        self.pages[name].tkraise()
+        for n, b in self.nav_buttons.items():
+            if n == name:
+                b.configure(bg=PANEL, fg=FG)
+            else:
+                b.configure(bg=SIDEBAR, fg=MUTED)
+
+    # --------------------------- helpers ------------------------------------
+    def _load_state(self):
+        default = {"tasks": [], "last_catalog": "", "notes": ""}
+        try:
+            with open(STATE_FILE, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            for k, v in default.items():
+                data.setdefault(k, v)
+            return data
+        except Exception:
+            return default
+
+    def _save_state(self):
+        try:
+            with open(STATE_FILE, "w", encoding="utf-8") as fh:
+                json.dump(self.state, fh, indent=2)
+        except Exception as exc:
+            print("state save failed:", exc)
+
+    def _load_notes(self):
+        if os.path.exists(NOTES_FILE):
+            try:
+                with open(NOTES_FILE, "r", encoding="utf-8") as fh:
+                    self.state["notes"] = fh.read()
+            except Exception:
+                pass
+
+    def _autodiscover_catalog(self):
+        if self.catalog_path and os.path.exists(self.catalog_path):
+            self._load_catalog(self.catalog_path)
+            return
+        for cand in CATALOG_CANDIDATES:
+            if os.path.exists(cand):
+                self._load_catalog(cand)
+                return
+
+    def _load_catalog(self, path):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+        except Exception as exc:
+            messagebox.showerror("aokihub", "Could not read config:\n%s" % exc)
+            return
+        packs = []
+        if isinstance(raw, dict):
+            for name, val in raw.items():
+                if isinstance(val, dict) and ("items" in val or "id" in val):
+                    packs.append({
+                        "name": name,
+                        "id": val.get("id", ""),
+                        "items": ", ".join(str(x) for x in val.get("items", [])),
+                        "price": val.get("price", ""),
+                    })
+        packs.sort(key=lambda p: str(p["name"]).lower())
+        self.packs = packs
+        self.catalog_path = path
+        self.state["last_catalog"] = path
+        self._save_state()
+        if hasattr(self, "catalog_tree"):
+            self._refresh_catalog()
+        if hasattr(self, "dash_packs"):
+            self.dash_packs.configure(text=str(len(packs)))
+
+    # --------------------------- dashboard ----------------------------------
+    def _page_dashboard(self, f):
+        tk.Label(f, text="Dashboard", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+        tk.Label(f, text="Local planning only  •  no game control  •  no networking",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                                                              pady=(2, 16))
+
+        row = tk.Frame(f, bg=BG)
+        row.pack(fill="x")
+
+        def stat(parent, label, value, color):
+            c = card(parent)
+            c.pack(side="left", fill="both", expand=True, padx=(0, 12))
+            tk.Label(c, text=label, bg=PANEL, fg=MUTED,
+                     font=("Segoe UI", 9)).pack(anchor="w", padx=16, pady=(14, 0))
+            v = tk.Label(c, text=value, bg=PANEL, fg=color,
+                         font=("Segoe UI Semibold", 26))
+            v.pack(anchor="w", padx=16, pady=(0, 14))
+            return v
+
+        row2 = tk.Frame(f, bg=BG)
+        row2.pack(fill="x")
+        self.dash_packs = stat(row, "PACKS LOADED", str(len(self.packs)), ACCENT)
+        self.dash_tasks = stat(row, "PLANNER TASKS", str(len(self.state["tasks"])), FG)
+        stat(row, "NETWORK ACCESS", "OFF", OK)
+
+        c = card(f)
+        c.pack(fill="x", pady=(16, 0))
+        tk.Label(c, text="Quick start", bg=PANEL, fg=FG,
+                 font=("Segoe UI Semibold", 12)).pack(anchor="w", padx=16, pady=(14, 6))
+        for line in [
+            "• Catalog — load a pack.json to browse item packs (read-only).",
+            "• Planner — add Farm / Plant / Splice / Rotation tasks with local countdowns.",
+            "• Timers — a simple countdown timer.",
+            "• Notes — scratch pad saved next to the app.",
+        ]:
+            tk.Label(c, text=line, bg=PANEL, fg=MUTED,
+                     font=("Segoe UI", 10)).pack(anchor="w", padx=16)
+        tk.Frame(c, bg=PANEL, height=12).pack()
+
+    # ---------------------------- catalog -----------------------------------
+    def _page_catalog(self, f):
+        tk.Label(f, text="Catalog", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+        tk.Label(f, text="Read-only view of a local pack.json config",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                                                              pady=(2, 14))
+
+        bar = tk.Frame(f, bg=BG)
+        bar.pack(fill="x", pady=(0, 10))
+        self.catalog_entry = tk.Entry(bar, bg=PANEL2, fg=FG, bd=0,
+                                      insertbackground=FG, font=("Segoe UI", 10))
+        self.catalog_entry.pack(side="left", fill="x", expand=True, ipady=7, padx=(0, 8))
+        if self.catalog_path:
+            self.catalog_entry.insert(0, self.catalog_path)
+        self._btn(bar, "Browse", self._browse_catalog).pack(side="left", padx=4)
+        self._btn(bar, "Load", self._reload_catalog, accent=True).pack(side="left", padx=4)
+
+        wrap = tk.Frame(f, bg=BG)
+        wrap.pack(fill="both", expand=True)
+        cols = ("name", "id", "items", "price")
+        self.catalog_tree = ttk.Treeview(wrap, columns=cols, show="headings")
+        for c, t, w in [("name", "Pack", 340), ("id", "ID", 200),
+                        ("items", "Item IDs", 260), ("price", "Price", 110)]:
+            self.catalog_tree.heading(c, text=t)
+            self.catalog_tree.column(c, width=w, anchor="w")
+        vs = ttk.Scrollbar(wrap, orient="vertical", command=self.catalog_tree.yview)
+        self.catalog_tree.configure(yscrollcommand=vs.set)
+        self.catalog_tree.pack(side="left", fill="both", expand=True)
+        vs.pack(side="right", fill="y")
+        self._refresh_catalog()
+
+    def _refresh_catalog(self):
+        for i in self.catalog_tree.get_children():
+            self.catalog_tree.delete(i)
+        for p in self.packs:
+            self.catalog_tree.insert("", "end",
+                                     values=(p["name"], p["id"], p["items"], p["price"]))
+
+    def _browse_catalog(self):
+        p = filedialog.askopenfilename(title="Select pack.json",
+                                       filetypes=[("JSON", "*.json"), ("All", "*.*")])
+        if p:
+            self.catalog_entry.delete(0, "end")
+            self.catalog_entry.insert(0, p)
+            self._load_catalog(p)
+
+    def _reload_catalog(self):
+        p = self.catalog_entry.get().strip()
+        if p:
+            self._load_catalog(p)
+
+    # ---------------------------- planner -----------------------------------
+    def _page_planner(self, f):
+        tk.Label(f, text="Planner", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+        tk.Label(f, text="Local countdown reminders only — nothing is sent anywhere",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                                                              pady=(2, 14))
+
+        form = card(f)
+        form.pack(fill="x", pady=(0, 12))
+        inner = tk.Frame(form, bg=PANEL)
+        inner.pack(fill="x", padx=16, pady=14)
+
+        tk.Label(inner, text="Type", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w")
+        self.p_type = ttk.Combobox(inner, values=TASK_TYPES, state="readonly", width=12)
+        self.p_type.current(0)
+        self.p_type.grid(row=1, column=0, padx=(0, 10))
+
+        tk.Label(inner, text="Target / item", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).grid(row=0, column=1, sticky="w")
+        self.p_target = tk.Entry(inner, bg=PANEL2, fg=FG, bd=0, width=24,
+                                 insertbackground=FG)
+        self.p_target.grid(row=1, column=1, padx=(0, 10), ipady=5)
+
+        tk.Label(inner, text="Qty", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).grid(row=0, column=2, sticky="w")
+        self.p_qty = ttk.Spinbox(inner, from_=1, to=9999, width=6)
+        self.p_qty.set(1)
+        self.p_qty.grid(row=1, column=2, padx=(0, 10))
+
+        tk.Label(inner, text="Interval (sec)", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).grid(row=0, column=3, sticky="w")
+        self.p_interval = ttk.Spinbox(inner, from_=1, to=86400, width=8)
+        self.p_interval.set(60)
+        self.p_interval.grid(row=1, column=3, padx=(0, 10))
+
+        self._btn(inner, "Add task", self._add_task, accent=True).grid(row=1, column=4, padx=4)
+        self._btn(inner, "Remove", self._remove_task).grid(row=1, column=5, padx=4)
+
+        ctrl = tk.Frame(f, bg=BG)
+        ctrl.pack(fill="x", pady=(0, 8))
+        self.p_start = self._btn(ctrl, "Start", self._start_planner, accent=True)
+        self.p_start.pack(side="left", padx=(0, 6))
+        self.p_stop = self._btn(ctrl, "Stop", self._stop_planner)
+        self.p_stop.pack(side="left", padx=6)
+        self._btn(ctrl, "Clear all", self._clear_tasks).pack(side="left", padx=6)
+        self.p_status = tk.Label(ctrl, text="stopped", bg=BG, fg=MUTED,
+                                 font=("Segoe UI", 10))
+        self.p_status.pack(side="right")
+
+        wrap = tk.Frame(f, bg=BG)
+        wrap.pack(fill="both", expand=True)
+        cols = ("type", "target", "qty", "interval", "remaining", "active")
+        self.task_tree = ttk.Treeview(wrap, columns=cols, show="headings", height=8)
+        for c, t, w in [("type", "Type", 110), ("target", "Target", 220),
+                        ("qty", "Qty", 70), ("interval", "Interval (s)", 110),
+                        ("remaining", "Next in (s)", 110), ("active", "Active", 80)]:
+            self.task_tree.heading(c, text=t)
+            self.task_tree.column(c, width=w, anchor="w")
+        self.task_tree.pack(side="left", fill="both", expand=True)
+        vs = ttk.Scrollbar(wrap, orient="vertical", command=self.task_tree.yview)
+        self.task_tree.configure(yscrollcommand=vs.set)
+        vs.pack(side="right", fill="y")
+
+        tk.Label(f, text="Log", bg=BG, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(anchor="w", pady=(10, 2))
+        self.log = tk.Text(f, height=6, bg=PANEL, fg=FG, bd=0,
+                           insertbackground=FG, font=("Consolas", 9),
+                           highlightbackground=BORDER, highlightthickness=1)
+        self.log.pack(fill="x")
+        self.log.configure(state="disabled")
+
+        self._refresh_tasks()
+
+    def _add_task(self):
+        target = self.p_target.get().strip()
+        if not target:
+            messagebox.showinfo("aokihub", "Enter a target / item name.")
+            return
+        try:
+            qty = int(self.p_qty.get())
+            interval = max(1, int(self.p_interval.get()))
+        except ValueError:
+            messagebox.showinfo("aokihub", "Qty and interval must be numbers.")
+            return
+        self.state["tasks"].append({
+            "type": self.p_type.get(), "target": target, "qty": qty,
+            "interval": interval, "remaining": interval, "active": True})
+        self.p_target.delete(0, "end")
+        self._save_state()
+        self._refresh_tasks()
+        if hasattr(self, "dash_tasks"):
+            self.dash_tasks.configure(text=str(len(self.state["tasks"])))
+
+    def _remove_task(self):
+        sel = self.task_tree.selection()
+        if not sel:
+            return
+        idx = int(self.task_tree.index(sel[0]))
+        del self.state["tasks"][idx]
+        self._save_state()
+        self._refresh_tasks()
+        if hasattr(self, "dash_tasks"):
+            self.dash_tasks.configure(text=str(len(self.state["tasks"])))
+
+    def _clear_tasks(self):
+        if not self.state["tasks"]:
+            return
+        if messagebox.askyesno("aokihub", "Remove all tasks?"):
+            self.state["tasks"] = []
+            self._save_state()
+            self._refresh_tasks()
+            if hasattr(self, "dash_tasks"):
+                self.dash_tasks.configure(text="0")
+
+    def _refresh_tasks(self):
+        for i in self.task_tree.get_children():
+            self.task_tree.delete(i)
+        for t in self.state["tasks"]:
+            self.task_tree.insert("", "end", values=(
+                t["type"], t["target"], t["qty"], t["interval"],
+                t.get("remaining", t["interval"]),
+                "yes" if t.get("active", True) else "no"))
+
+    def _start_planner(self):
+        if not self.state["tasks"]:
+            messagebox.showinfo("aokihub", "Add at least one task first.")
+            return
+        self.planner_running = True
+        self.p_status.configure(text="running", fg=OK)
+
+    def _stop_planner(self):
+        self.planner_running = False
+        self.p_status.configure(text="stopped", fg=MUTED)
+
+    def _log(self, msg):
+        self.log.configure(state="normal")
+        self.log.insert("end", "%s  %s\n" % (__import__("time").strftime("%H:%M:%S"), msg))
+        self.log.see("end")
+        self.log.configure(state="disabled")
+
+    # ----------------------------- timers -----------------------------------
+    def _page_timers(self, f):
+        tk.Label(f, text="Timers", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+        tk.Label(f, text="A simple, local countdown timer",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                                                              pady=(2, 18))
+
+        c = card(f)
+        c.pack(fill="x")
+        inner = tk.Frame(c, bg=PANEL)
+        inner.pack(pady=28)
+
+        self.timer_label = tk.Label(inner, text="00:00", bg=PANEL, fg=FG,
+                                    font=("Consolas", 52))
+        self.timer_label.pack(pady=(0, 77 - 60))
+
+        row = tk.Frame(inner, bg=PANEL)
+        row.pack(pady=(4, 16))
+        tk.Label(row, text="Minutes", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).grid(row=0, column=0, padx=(0, 6))
+        tk.Label(row, text="Seconds", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).grid(row=0, column=1, padx=(0, 6))
+        self.t_min = ttk.Spinbox(row, from_=0, to=999, width=6)
+        self.t_min.set(5)
+        self.t_min.grid(row=1, column=0, padx=(0, 6))
+        self.t_sec = ttk.Spinbox(row, from_=0, to=59, width=6)
+        self.t_sec.set(0)
+        self.t_sec.grid(row=1, column=1, padx=(0, 6))
+
+        btns = tk.Frame(inner, bg=PANEL)
+        btns.pack()
+        self._btn(btns, "Start", self._timer_start, accent=True).pack(side="left", padx=5)
+        self._btn(btns, "Pause", self._timer_pause).pack(side="left", padx=5)
+        self._btn(btns, "Reset", self._timer_reset).pack(side="left", padx=5)
+
+    def _fmt(self, sec):
+        return "%02d:%02d" % (sec // 60, sec % 60)
+
+    def _timer_start(self):
+        if self._timer_left <= 0:
+            try:
+                self._timer_total = int(self.t_min.get()) * 60 + int(self.t_sec.get())
+            except ValueError:
+                self._timer_total = 0
+            self._timer_left = self._timer_total
+        if self._timer_left <= 0:
+            messagebox.showinfo("aokihub", "Set a duration first.")
+            return
+        self._timer_running = True
+        self._timer_step()
+
+    def _timer_pause(self):
+        self._timer_running = False
+        if self._timer_job:
+            self.after_cancel(self._timer_job)
+            self._timer_job = None
+
+    def _timer_reset(self):
+        self._timer_pause()
+        self._timer_left = 0
+        self.timer_label.configure(text="00:00", fg=FG)
+
+    def _timer_step(self):
+        if not self._timer_running:
+            return
+        self.timer_label.configure(text=self._fmt(self._timer_left),
+                                   fg=ACCENT if self._timer_left <= 10 else FG)
+        if self._timer_left <= 0:
+            self._timer_running = False
+            self.timer_label.configure(text="00:00", fg=OK)
+            self.bell()
+            return
+        self._timer_left -= 1
+        self._timer_job = self.after(1000, self._timer_step)
+
+    # ----------------------------- notes ------------------------------------
+    def _page_notes(self, f):
+        tk.Label(f, text="Notes", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+        tk.Label(f, text="Saved locally to aokihub_notes.txt",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                                                              pady=(2, 14))
+        bar = tk.Frame(f, bg=BG)
+        bar.pack(fill="x", pady=(0, 8))
+        self._btn(bar, "Save", self._save_notes, accent=True).pack(side="left", padx=(0, 6))
+        self._btn(bar, "Reload", self._load_notes_into).pack(side="left", padx=6)
+        self._btn(bar, "Clear", self._clear_notes).pack(side="left", padx=6)
+
+        self.notes = tk.Text(f, bg=PANEL, fg=FG, bd=0, insertbackground=FG,
+                             font=("Consolas", 10), wrap="word",
+                             highlightbackground=BORDER, highlightthickness=1)
+        self.notes.pack(fill="both", expand=True)
+        self.notes.insert("1.0", self.state.get("notes", ""))
+
+    def _load_notes_into(self):
+        self._load_notes()
+        self.notes.delete("1.0", "end")
+        self.notes.insert("1.0", self.state.get("notes", ""))
+
+    def _save_notes(self):
+        data = self.notes.get("1.0", "end-1c")
+        self.state["notes"] = data
+        try:
+            with open(NOTES_FILE, "w", encoding="utf-8") as fh:
+                fh.write(data)
+            self._save_state()
+            messagebox.showinfo("aokihub", "Notes saved.")
+        except Exception as exc:
+            messagebox.showerror("aokihub", "Could not save: %s" % exc)
+
+    def _clear_notes(self):
+        if messagebox.askyesno("aokihub", "Clear the notes pad?"):
+            self.notes.delete("1.0", "end")
+
+    # ----------------------------- about ------------------------------------
+    def _page_about(self, f):
+        tk.Label(f, text="About aokihub", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+        c = card(f)
+        c.pack(fill="x", pady=(14, 0))
+        text = (
+            "aokihub is an original, benign, offline utility.\n\n"
+            "It is NOT the 'Lucifer' bot and shares no code with it.\n"
+            "It does not control or automate any game, does not use the network,\n"
+            "and does not touch credentials.\n\n"
+            "Everything stays on this machine:\n"
+            "  • aokihub_state.json  — planner tasks\n"
+            "  • aokihub_notes.txt   — your notes\n\n"
+            "Use it as a safe alternative for planning and reminders."
+        )
+        tk.Label(c, text=text, bg=PANEL, fg=MUTED, justify="left",
+                 font=("Segoe UI", 10)).pack(anchor="w", padx=18, pady=18)
+
+    # ---------------------------- utilities ---------------------------------
+    def _btn(self, parent, text, cmd, accent=False):
+        bg = ACCENT if accent else PANEL2
+        fg = "#ffffff" if accent else FG
+        hover = ACCENT2 if accent else BORDER
+        b = tk.Button(parent, text=text, command=cmd, bg=bg, fg=fg, bd=0,
+                      activebackground=hover, activeforeground="#ffffff",
+                      font=("Segoe UI Semibold", 10), padx=14, pady=6,
+                      cursor="hand2")
+        return b
+
+    # ------------------------------ tick ------------------------------------
+    def _tick(self):
+        if self.planner_running and self.state["tasks"]:
+            for t in self.state["tasks"]:
+                if not t.get("active", True):
+                    continue
+                t["remaining"] = t.get("remaining", t["interval"]) - 1
+                if t["remaining"] <= 0:
+                    self._log("%s -> %s (x%s)" % (t["type"], t["target"], t["qty"]))
+                    t["remaining"] = t["interval"]
+            self._refresh_tasks()
+        self.after(1000, self._tick)
+
+
+if __name__ == "__main__":
+    AokiHub().mainloop()

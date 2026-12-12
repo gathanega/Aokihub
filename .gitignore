@@ -1,0 +1,19 @@
+# --- aokihub runtime state ---
+aokihub/aokihub_state.json
+aokihub/aokihub_notes.txt
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# --- PyInstaller build output ---
+build/
+dist/
+*.spec
+
+# --- editors / OS ---
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
