@@ -28,19 +28,29 @@ with **I Agree — Continue** or **Quit**.
 
 ### Dashboard
 Three live stat cards (packs, planner tasks, mock clients), a Quick start guide,
-a session summary, and a **Jump to** grid for every page.
+a **Jump to** grid, and a **Last session** panel that remembers the previous run
+(end time, duration, counts) plus a live "This session" activity log — all
+stored locally.
 
 ![Dashboard](docs/screenshots/01-dashboard.png)
+
+The Last session / activity panel:
+
+![Dashboard — last session](docs/screenshots/01c-dashboard-lastsession.png)
 
 ### Local Protocol — mock bot panel
 A loopback-only mock server plus a **multi-client panel**: add clients, connect
 them all, log them in, ping (with latency), chat, and watch the live protocol
-console and server stats. It talks only to `127.0.0.1`.
+console and server stats. A **Bot simulation** bar adds a latency slider
+(0–1000 ms) and a **lag/jitter** toggle so you can model a slow link — it only
+delays local calls, it never changes what bytes are sent and never touches a
+real game. It talks only to `127.0.0.1`.
 
 ![Local Protocol](docs/screenshots/07-local-protocol.png)
 
 ### Protocol primer
-Tabbed, documentation-only walkthrough of how game clients are layered.
+Tabbed, documentation-only walkthrough of how game clients are layered. The
+selected section shows a teal accent stripe.
 
 ![Protocol primer](docs/screenshots/06-protocol.png)
 
@@ -147,14 +157,16 @@ python -m pytest tests -q     # 49 tests: sandbox + protocol + fuzzer + auth
 
 - **License gate** — shown first on every launch: the safety disclaimer and the
   full MIT License, with **I Agree — Continue** or **Quit**.
-- **Dashboard** — stat cards, session summary, Quick start, and a Jump-to grid.
+- **Dashboard** — stat cards, Quick start, Jump-to grid, and a **Last session**
+  panel (previous run + live activity log, stored locally).
 - **Catalog** — read-only browser for a local `pack.json`.
 - **Items** — searchable, read-only browser for an `items.dat` file.
 - **Planner** — Farm / Plant / Splice / Rotation tasks with local countdowns.
 - **Simulation** — a local grid arena; robots move, path-find, place/punch tiles.
 - **Protocol** — a primer on how game clients are layered (documentation only).
 - **Local Protocol** — a loopback mock server + **multi-client bot panel**
-  (connect, login, ping, chat, live console, server stats).
+  (connect, login, ping, chat, live console, server stats) with a **latency
+  slider and lag/jitter toggle** to model a slow link locally.
 - **Fuzzer** — throws malformed frames at a private server and asserts it
   survives every one.
 - **Detection** — the defensive counterpart: timing, behavioural invariants.

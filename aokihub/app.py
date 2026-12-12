@@ -311,9 +311,20 @@ class AokiHub(tk.Tk):
 
         self.planner_running = False
 
+        # Session bookkeeping for the dashboard "last session" panel (local only).
+        self._session_start = time.time()
+        self._activity = []          # recent local actions, newest last
+        self._prev_session = self.state.get("last_session", {})
+
         self._setup_style()
         # The license gate is shown first; accepting it builds the real UI.
         self._show_license_gate()
+
+    def _note_activity(self, text):
+        """Record a recent local action for the dashboard 'last session' panel."""
+        stamp = time.strftime("%H:%M:%S")
+        self._activity.append("%s  %s" % (stamp, text))
+        del self._activity[:-8]      # keep the last 8 entries
 
     # --------------------------- license gate -------------------------------
     def _show_license_gate(self):
@@ -389,6 +400,20 @@ class AokiHub(tk.Tk):
         self._show_page("dashboard")
         self.after(1000, self._tick)
         self.after(500, self._poll_workers)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _on_close(self):
+        """Persist a snapshot of this session, then close."""
+        self.state["last_session"] = {
+            "ended_at": time.strftime("%Y-%m-%d %H:%M"),
+            "duration_s": int(time.time() - self._session_start),
+            "packs": len(self.packs),
+            "tasks": len(self.state.get("tasks", [])),
+            "theme": self._theme_name,
+            "activity": list(self._activity[-5:]),
+        }
+        self._save_state()
+        self.destroy()
 
     # ----------------------------- styling ----------------------------------
     def _setup_style(self):
@@ -566,11 +591,14 @@ class AokiHub(tk.Tk):
             else:
                 b.configure(bg=SIDEBAR, fg=SIDEBAR_MUTED)
                 acc.configure(bg=SIDEBAR)
+        if hasattr(self, "_activity"):
+            self._note_activity("opened %s" % self._PAGE_TITLES.get(name, name))
+        self._refresh_dashboard()
 
     # --------------------------- helpers ------------------------------------
     def _load_state(self):
         default = {"tasks": [], "last_catalog": "", "last_items": "", "notes": "",
-                   "theme": "dark"}
+                   "theme": "dark", "last_session": {}}
         try:
             with open(STATE_FILE, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
@@ -677,7 +705,7 @@ class AokiHub(tk.Tk):
         cols.pack(fill="x", pady=(14, 0))
         cols.grid_columnconfigure(0, weight=3, uniform="dash")
         cols.grid_columnconfigure(1, weight=2, uniform="dash")
-        cols.grid_rowconfigure(0, weight=1, minsize=230)
+        cols.grid_rowconfigure(0, weight=1, minsize=180)
 
         left = card(cols)
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
@@ -705,12 +733,16 @@ class AokiHub(tk.Tk):
             justify="left", font=ui(10))
         self.dash_session.pack(anchor="w")
 
-        right = card(cols)
+        right = tk.Frame(cols, bg=BG)
         right.grid(row=0, column=1, sticky="nsew")
-        tk.Label(right, text="Jump to", bg=PANEL, fg=FG,
+
+        # Jump-to card.
+        jcard = card(right)
+        jcard.pack(fill="x")
+        tk.Label(jcard, text="Jump to", bg=PANEL, fg=FG,
                  font=ui(12, "bold")).pack(anchor="w", padx=16, pady=(14, 8))
-        grid = tk.Frame(right, bg=PANEL)
-        grid.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+        grid = tk.Frame(jcard, bg=PANEL)
+        grid.pack(fill="x", padx=14, pady=(0, 14))
         grid.grid_columnconfigure(0, weight=1)
         grid.grid_columnconfigure(1, weight=1)
         jumps = [("Catalog", "catalog"), ("Items", "items"),
@@ -721,9 +753,25 @@ class AokiHub(tk.Tk):
             b = tk.Button(grid, text=label, anchor="w", bd=0,
                           bg=PANEL2, fg=FG, activebackground=BORDER,
                           activeforeground=FG, font=ui(10),
-                          padx=12, pady=8, cursor="hand2",
+                          padx=12, pady=5, cursor="hand2",
                           command=lambda p=page: self._show_page(p))
-            b.grid(row=i // 2, column=i % 2, sticky="ew", padx=3, pady=3)
+            b.grid(row=i // 2, column=i % 2, sticky="ew", padx=3, pady=2)
+
+        # Last-session card (persisted locally, no networking).
+        last = card(right)
+        last.pack(fill="both", expand=True, pady=(12, 0))
+        tk.Label(last, text="Last session", bg=PANEL, fg=FG,
+                 font=ui(12, "bold")).pack(anchor="w", padx=16, pady=(14, 4))
+        self.dash_last = tk.Label(
+            last, text=self._last_session_text(), bg=PANEL, fg=MUTED,
+            justify="left", anchor="w", font=ui(10))
+        self.dash_last.pack(anchor="w", fill="x", padx=16)
+        tk.Label(last, text="This session", bg=PANEL, fg=MUTED,
+                 font=ui(9, "bold")).pack(anchor="w", padx=16, pady=(10, 2))
+        self.dash_activity = tk.Label(
+            last, text=self._activity_text(), bg=PANEL, fg=MUTED,
+            justify="left", anchor="w", font=mono(9))
+        self.dash_activity.pack(anchor="w", fill="x", padx=16, pady=(0, 14))
 
     def _session_summary(self):
         """One-line summary of locally-held state (no networking involved)."""
@@ -734,6 +782,33 @@ class AokiHub(tk.Tk):
                 "Theme: %s  •  Network access: OFF\n"
                 "Data: aokihub_state.json + notes (local only)"
                 % (len(self.packs), active, len(tasks), theme))
+
+    def _last_session_text(self):
+        """Summary of the previous run, read from local state."""
+        ps = self._prev_session or {}
+        if not ps.get("ended_at"):
+            return "No previous session recorded yet."
+        dur = int(ps.get("duration_s", 0))
+        mins, secs = divmod(dur, 60)
+        return ("Ended %s  •  lasted %dm %02ds\n"
+                "Packs: %s  •  Tasks: %s  •  Theme: %s"
+                % (ps.get("ended_at", "?"), mins, secs,
+                   ps.get("packs", 0), ps.get("tasks", 0),
+                   ps.get("theme", "dark")))
+
+    def _activity_text(self):
+        if not self._activity:
+            return "no activity yet — open a page or load a pack"
+        return "\n".join(self._activity[-5:])
+
+    def _refresh_dashboard(self):
+        """Update the dynamic dashboard labels (safe to call any time)."""
+        if hasattr(self, "dash_last"):
+            self.dash_last.configure(text=self._last_session_text())
+        if hasattr(self, "dash_activity"):
+            self.dash_activity.configure(text=self._activity_text())
+        if hasattr(self, "dash_session"):
+            self.dash_session.configure(text=self._session_summary())
 
     # ---------------------------- catalog -----------------------------------
     def _page_catalog(self, f):
@@ -1334,13 +1409,17 @@ class AokiHub(tk.Tk):
                        ("Defence", "The defensive view",
                         proto_docs.DEFENSIVE_NOTES)])
         for key, label, _text in sections:
-            b = tk.Button(left, text="  " + label, anchor="w", bd=0,
+            row = tk.Frame(left, bg=SIDEBAR)
+            row.pack(fill="x", pady=1)
+            stripe = tk.Frame(row, bg=SIDEBAR, width=3)
+            stripe.pack(side="left", fill="y")
+            b = tk.Button(row, text="  " + label, anchor="w", bd=0,
                           bg=SIDEBAR, fg=MUTED, activebackground=PANEL2,
                           activeforeground=FG, font=ui(10),
                           padx=10, pady=8, cursor="hand2",
                           command=lambda k=key: self._proto_show(k))
-            b.pack(fill="x", pady=1)
-            self.proto_tabs[key] = b
+            b.pack(side="left", fill="x", expand=True)
+            self.proto_tabs[key] = (b, stripe, row)
 
         right = tk.Frame(body, bg=BG)
         right.pack(side="left", fill="both", expand=True)
@@ -1362,9 +1441,12 @@ class AokiHub(tk.Tk):
         self._proto_show(sections[0][0])
 
     def _proto_show(self, key):
-        for k, b in self.proto_tabs.items():
-            b.configure(bg=PANEL if k == key else SIDEBAR,
-                        fg=FG if k == key else MUTED)
+        for k, (b, stripe, row) in self.proto_tabs.items():
+            active = k == key
+            b.configure(bg=PANEL if active else SIDEBAR,
+                        fg=FG if active else MUTED)
+            row.configure(bg=PANEL if active else SIDEBAR)
+            stripe.configure(bg=ACCENT if active else SIDEBAR)
         for k, label, text in self._proto_sections:
             if k == key:
                 self.proto_title.configure(text=label)
@@ -1492,13 +1574,17 @@ class AokiHub(tk.Tk):
                        ("Ethics", "Where the line sits",
                         proto_docs.DETECTION_ETHICS)])
         for key, label, _text in sections:
-            b = tk.Button(left, text="  " + label, anchor="w", bd=0,
+            row = tk.Frame(left, bg=SIDEBAR)
+            row.pack(fill="x", pady=1)
+            stripe = tk.Frame(row, bg=SIDEBAR, width=3)
+            stripe.pack(side="left", fill="y")
+            b = tk.Button(row, text="  " + label, anchor="w", bd=0,
                           bg=SIDEBAR, fg=MUTED, activebackground=PANEL2,
                           activeforeground=FG, font=ui(10),
                           padx=10, pady=8, cursor="hand2",
                           command=lambda k=key: self._detect_show(k))
-            b.pack(fill="x", pady=1)
-            self.detect_tabs[key] = b
+            b.pack(side="left", fill="x", expand=True)
+            self.detect_tabs[key] = (b, stripe, row)
 
         right = tk.Frame(body, bg=BG)
         right.pack(side="left", fill="both", expand=True)
@@ -1522,9 +1608,12 @@ class AokiHub(tk.Tk):
         self._detect_show(sections[0][0])
 
     def _detect_show(self, key):
-        for k, b in self.detect_tabs.items():
-            b.configure(bg=PANEL if k == key else SIDEBAR,
-                        fg=FG if k == key else MUTED)
+        for k, (b, stripe, row) in self.detect_tabs.items():
+            active = k == key
+            b.configure(bg=PANEL if active else SIDEBAR,
+                        fg=FG if active else MUTED)
+            row.configure(bg=PANEL if active else SIDEBAR)
+            stripe.configure(bg=ACCENT if active else SIDEBAR)
         for k, label, text in self._detect_sections:
             if k == key:
                 self.detect_title.configure(text=label)
@@ -1570,6 +1659,33 @@ class AokiHub(tk.Tk):
         self._btn(bar, "Login all", self._lp_login_all).pack(side="left", padx=4)
         self._btn(bar, "Disconnect all", self._lp_disconnect_all).pack(
             side="left", padx=4)
+
+        # ---- bot simulation controls (latency / lag) -----------------------
+        simbar = card(f)
+        simbar.pack(fill="x", pady=(0, 10))
+        simrow = tk.Frame(simbar, bg=PANEL)
+        simrow.pack(fill="x", padx=14, pady=10)
+        tk.Label(simrow, text="\u2699 Bot simulation", bg=PANEL, fg=FG,
+                 font=ui(10, "bold")).pack(side="left")
+        tk.Label(simrow, text="Latency", bg=PANEL, fg=MUTED,
+                 font=ui(9)).pack(side="left", padx=(16, 6))
+        self.lp_latency = tk.IntVar(value=0)
+        ttk.Scale(simrow, from_=0, to=1000, orient="horizontal",
+                  length=180, variable=self.lp_latency,
+                  command=lambda v: self._lp_latency_label()).pack(
+                      side="left", padx=(0, 8))
+        self.lp_lat_val = tk.Label(simrow, text="0 ms", bg=PANEL, fg=ACCENT,
+                                   font=mono(9), width=7, anchor="w")
+        self.lp_lat_val.pack(side="left")
+        self.lp_lag = tk.BooleanVar(value=False)
+        tk.Checkbutton(simrow, text="Simulate lag (jitter)", variable=self.lp_lag,
+                       bg=PANEL, fg=MUTED, selectcolor=PANEL2,
+                       activebackground=PANEL, activeforeground=FG,
+                       font=ui(9), bd=0,
+                       command=self._lp_lag_toggled).pack(side="left", padx=(16, 0))
+        self.lp_lag_hint = tk.Label(simrow, text="off", bg=PANEL, fg=MUTED,
+                                    font=ui(9))
+        self.lp_lag_hint.pack(side="left", padx=(6, 0))
 
         # ---- body: cl client list | right: console + tools -----------------
         body = tk.Frame(f, bg=BG)
@@ -1796,6 +1912,7 @@ class AokiHub(tk.Tk):
             self._lp_write("%s: connect first" % c["name"])
             return
         user = self.lp_user.get().strip() or "demo"
+        self._lp_sim_delay()
         try:
             ok, msg = c["client"].login(user, self.lp_pass.get())
         except OSError as exc:
@@ -1806,10 +1923,46 @@ class AokiHub(tk.Tk):
         self._lp_write("%s: %s" % (c["name"], ("ok: " if ok else "denied: ") + str(msg)))
         self._lp_refresh_tree()
 
+    # ---- latency / lag simulation (local only) ---------------------------
+    def _lp_latency_label(self):
+        if hasattr(self, "lp_lat_val"):
+            try:
+                v = int(self.lp_latency.get())
+            except Exception:
+                v = 0
+            self.lp_lat_val.configure(text="%d ms" % v,
+                                      fg=BAD if v >= 400 else WARN if v else ACCENT)
+
+    def _lp_lag_toggled(self):
+        on = bool(self.lp_lag.get())
+        if hasattr(self, "lp_lag_hint"):
+            self.lp_lag_hint.configure(text="on (jitter)" if on else "off",
+                                       fg=WARN if on else MUTED)
+        self._lp_write("lag simulation %s" % ("ON" if on else "OFF"))
+
+    def _lp_sim_delay(self):
+        """Sleep the configured simulated latency (+jitter) — local only.
+
+        This never changes what bytes are sent; it only models a slow link so a
+        learner can watch a client under lag. Bounded so the UI stays responsive.
+        """
+        try:
+            base = int(self.lp_latency.get())
+        except Exception:
+            base = 0
+        if base <= 0:
+            return
+        delay = base
+        if getattr(self, "lp_lag", None) and self.lp_lag.get():
+            import random
+            delay = base + random.randint(0, max(1, base // 2))
+        time.sleep(min(delay, 1000) / 1000.0)
+
     def _lp_do_ping(self, c):
         if not (c["client"] and c["client"].connected):
             self._lp_write("%s: connect first" % c["name"])
             return
+        self._lp_sim_delay()
         t0 = time.monotonic()
         try:
             ok, msg = c["client"].ping()
@@ -1817,7 +1970,12 @@ class AokiHub(tk.Tk):
             self._lp_write("%s ping failed: %s" % (c["name"], exc))
             return
         ms = (time.monotonic() - t0) * 1000.0
-        c["latency"] = "%.1f ms" % ms
+        try:
+            base = int(self.lp_latency.get())
+        except Exception:
+            base = 0
+        shown = ms + base          # show simulated round-trip
+        c["latency"] = "%.1f ms" % shown
         c["msgs"] += 1
         self._lp_write("%s: %s" % (c["name"], ("pong tick=%s" % msg) if ok else str(msg)))
         self._lp_refresh_tree()
@@ -1826,6 +1984,7 @@ class AokiHub(tk.Tk):
         if not (c["client"] and c["client"].connected):
             self._lp_write("%s: connect first" % c["name"])
             return
+        self._lp_sim_delay()
         try:
             ok, msg = c["client"].say(self.lp_say.get())
         except OSError as exc:
