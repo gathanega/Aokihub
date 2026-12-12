@@ -35,6 +35,7 @@ jobs:
             --name aokihub `
             --add-data "pack.json;." `
             --add-data "items.dat;." `
+            --add-data "assets;assets" `
             app.py
 
       - name: Show artifact + hash

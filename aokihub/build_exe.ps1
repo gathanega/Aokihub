@@ -25,6 +25,7 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed `
     --name aokihub `
     --add-data "pack.json;." `
     --add-data "items.dat;." `
+    --add-data "assets;assets" `
     --collect-all lupa `
     app.py
 

@@ -1,14 +1,20 @@
-# Aokihub
+# aokimarket · aokihub
 
-A clean, offline, black-themed planning utility — plus defensive tooling
-produced from a **static, read-only** triage of the risky third-party
-"Lucifer v2.89" tool.
+**Offline, local-only desktop toolkit** — a benign planning + learning studio
+built with Python + Tkinter. Catalog browser, item database viewer, task
+planner, local grid simulation, sandboxed Lua scripting, a protocol playground,
+and a loopback-only **Login Lab** mock login surface.
 
-> **This project contains NO malware and NO game automation.** The `aokihub`
-> app does not control or automate any game, does not use the network, and does
-> not handle credentials.
+> **No malware. No game automation. No networking.** The app never connects to
+> an external host, never controls or automates any game, and never handles
+> real credentials. The only socket is a mock server bound to `127.0.0.1`.
 
-![aokihub — Items page](docs/screenshots/07-items.png)
+![aokihub — Dashboard](docs/screenshots/01-dashboard.png)
+
+The interface is branded with the **aokimarket** logo and follows the
+[planmd.id](https://github.com/gathanega/planmd.id) design system: teal + coral
+palette, Plus Jakarta Sans + JetBrains Mono, and **light/dark themes** with a
+header toggle.
 
 ---
 
@@ -17,30 +23,30 @@ produced from a **static, read-only** triage of the risky third-party
 | Path | Description |
 |---|---|
 | `releases/aokihub.exe` | Standalone Windows build (no Python required) |
-| `aokihub/app.py` | Source for the aokihub desktop app (Python + Tkinter) |
-| `aokihub/items_dat.py` | Read-only decoder for Growtopia-style `items.dat` files |
-| `aokihub/items.dat` | Sample `items.dat` (format v27) used by the Items page |
+| `aokihub/app.py` | Main Tkinter app (theme, pages, planner, catalog, sim) |
+| `aokihub/login_gui.py` | Login Lab GUI (run separately) |
+| `aokihub/login_core.py` | Login Lab client state machine + token persistence |
+| `aokihub/accounts.py` | SQLite account store, hashing, tokens, lockout |
+| `aokihub/auth_proto.py` | Loopback-only mock auth handshake |
+| `aokihub/items_dat.py` | Read-only decoder for Growtopia-style `items.dat` |
+| `aokihub/items.dat` | Sample `items.dat` (format v27) |
 | `aokihub/mock_proto.py` | Loopback-only mock protocol (framing, dispatch, auth) |
 | `aokihub/fuzz.py` | Malformed-frame fuzzer for the mock server |
 | `aokihub/proto_docs.py` | Protocol primer text (documentation, no client) |
-| `aokihub/accounts.py` | Login Lab: SQLite account store, hashing, tokens, lockout |
-| `aokihub/auth_proto.py` | Login Lab: loopback-only mock auth handshake (server + client) |
-| `aokihub/login_core.py` | Login Lab: client login state machine + token persistence |
-| `aokihub/login_gui.py` | Login Lab: Tkinter login/register/lobby/Lua GUI |
 | `aokihub/sim.py` | Local grid simulation (arena, robots, A* pathfinding) |
-| `aokihub/lua_engine.py` | Sandboxed Lua runtime (lupa) for the Simulation/Workers/Scripts pages |
+| `aokihub/lua_engine.py` | Sandboxed Lua runtime (lupa) |
 | `aokihub/workers.py` | Local multi-worker job host |
+| `aokihub/assets/` | aokimarket logo (`logo.svg`, `logo.png`) |
 | `aokihub/scripts/` | Sample Lua scripts |
 | `aokihub/pack.json` | Sample catalog read by the app |
 | `aokihub/run_aokihub.bat` | Run from source |
 | `aokihub/build_exe.ps1` | Rebuild the `.exe` with PyInstaller |
-| `detection/lucifer_v289.yar` | YARA detection / blocklisting rules |
-| `detection/themida_growtopia_rewritten.yar` | Rewritten, configurable Themida/Growtopia rules |
-| `examples/yara_scan.py` | Load rules and scan (needs `yara-python`) |
-| `examples/detect.py` | Pure-Python detector (no YARA engine needed) |
-| `tools/quarantine-lucifer.ps1` | Quarantine / purge / restore helper |
-| `docs/lucifer_v2.89_triage_report.md` | Static triage report |
-| `docs/screenshots/` | App screenshots used in this README |
+| `AGENTS.md` | PRD for AI coding agents (planmd.id style) |
+| `SKILLS.md` | Implementation conventions / anti-slop rules |
+| `detection/` | YARA detection / blocklisting rules |
+| `examples/` | Pure-Python + YARA scan examples |
+| `tools/` | Quarantine / purge / restore helper |
+| `docs/` | REA, triage report, screenshots |
 
 ---
 
@@ -49,8 +55,8 @@ produced from a **static, read-only** triage of the risky third-party
 ### Dashboard
 ![Dashboard](docs/screenshots/01-dashboard.png)
 
-### Catalog
-![Catalog](docs/screenshots/02-catalog.png)
+### Dashboard — light theme
+![Dashboard light](docs/screenshots/01b-dashboard-light.png)
 
 ### Planner
 ![Planner](docs/screenshots/03-planner.png)
@@ -58,111 +64,110 @@ produced from a **static, read-only** triage of the risky third-party
 ### Simulation
 ![Simulation](docs/screenshots/04-simulation.png)
 
-### Workers
-![Workers](docs/screenshots/05-workers.png)
-
-### Scripts
-![Scripts](docs/screenshots/06-scripts.png)
-
 ### Items
 ![Items](docs/screenshots/07-items.png)
 
-### Protocol primer
-![Protocol primer](docs/screenshots/08-protocol.png)
-
-### Local protocol (mock server)
-![Local Protocol](docs/screenshots/09-local-protocol.png)
-
-### Fuzzer
-![Fuzzer](docs/screenshots/10-fuzzer.png)
-
-### Detection
-![Detection](docs/screenshots/11-detection.png)
-
 ### Login Lab — login
 ![Login Lab login](docs/screenshots/13-login.png)
-
-### Login Lab — lobby
-![Login Lab lobby](docs/screenshots/14-login-lobby.png)
-
-### Login Lab — register (live validation)
-![Login Lab register](docs/screenshots/15-register.png)
 
 ### Login Lab — Lua panel
 ![Login Lab Lua panel](docs/screenshots/16-lua-panel.png)
 
 ---
 
-## aokihub app
+## Run
 
-A benign, local planner:
+### Prebuilt app
+Download `releases/aokihub.exe` and run it. No install needed.
 
-- **Dashboard** — status cards
-- **Catalog** — read-only browser for a local `pack.json`
-- **Items** — searchable, read-only browser for an `items.dat` file
-- **Protocol** — a primer on how game clients are layered (documentation only)
-- **Local Protocol** — a mock server on `127.0.0.1` for practising framing, dispatch and session state
-- **Planner** — Farm / Plant / Splice / Rotation tasks with local countdowns
-- **Simulation** — a local grid arena; robots move, path-find, place/punch tiles
-- **Workers** — local Lua job hosts, each with its own sandbox, status, progress and log
-- **Scripts** — write, save and run sandboxed Lua from the `scripts/` folder
-- **Timers** — countdown timer
-- **Notes** — saved locally
+### From source
+```powershell
+cd aokihub
+python app.py         # main app
+python login_gui.py   # Login Lab
+```
 
-The **Simulation/Workers/Scripts** pages embed a real **Lua 5.5** runtime
-(`lupa`) with a safe, local-only API: `print`, `log`, `sleep`, `now`, `after`,
-`every`, `stopTimer`, `file.read/write` (confined to `scripts/`), and a `worker`
-table.
+### Rebuild the .exe
+```powershell
+cd aokihub
+powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
+```
+Requires Python 3.10+ (Tkinter included) and PyInstaller. A GitHub Actions
+workflow (`.github/workflows/build.yml`) also builds the `.exe` on every push.
 
-When a worker runs, it is bound to a **local grid simulation** (`sim.py`): a
-24×14 arena with `getRobot(s)`, `getTile`, `isWalkable`, `listen/unlisten`
-events, and a `robot` object with `move`, `moveTo`, `walkTo`/`findPath` (A*
-pathfinding), `place`, `punch`, `say`, `getInventory`, `itemCount`, `addItem`.
+### Dependencies
+```powershell
+pip install -r requirements.txt       # lupa, argon2-cffi, detection examples
+pip install -r requirements-dev.txt   # + PyInstaller (build)
+```
 
-There is **no networking, no game protocol and no credential handling** — it is a
-local scripting playground, not a bot. The simulation is a self-contained toy
-arena that scripts can drive.
-
-### Protocol pages (`mock_proto.py`)
-
-Four pages exist to teach how game clients are structured — and how they are
-detected — **without any client to any game**:
-
-- **Protocol** — a written primer: transport, framing, dispatch, sessions, and
-  the automation layer bot authors add. Documentation only.
-- **Local Protocol** — a working mock server and client on `127.0.0.1`.
-- **Fuzzer** — throws ~18 malformed frames at a private server and asserts it
-  survives every one: absurd length prefixes, unknown opcodes, truncated
-  payloads, string lengths that overrun, and desynced streams.
-- **Detection** — the defensive counterpart: timing regularity, impossible
-  input, behavioural invariants, static structure, and an honest playbook
-  (measure a false-positive rate or don't deploy).
-
-The protocol is invented for this app. Its 6-byte header is `u32 length` +
-`u16 opcode`, and it exercises the parts that matter in real protocols: a
-length cap, opcode gating on session state, a per-session token, and bounded
-payload readers.
-
+### Tests
 ```powershell
 python -m pytest tests -q     # 49 tests: sandbox + protocol + fuzzer + auth
+```
+
+---
+
+## The app
+
+- **Dashboard** — status cards + quick start
+- **Catalog** — read-only browser for a local `pack.json`
+- **Items** — searchable, read-only browser for an `items.dat` file
+- **Planner** — Farm / Plant / Splice / Rotation tasks with local countdowns
+- **Simulation** — a local grid arena; robots move, path-find, place/punch tiles
+- **Protocol** — a primer on how game clients are layered (documentation only)
+- **Local Protocol** — a mock server on `127.0.0.1` for practising framing
+- **Fuzzer** — throws ~18 malformed frames at a private server and asserts it
+  survives every one
+- **Detection** — the defensive counterpart: timing, behavioural invariants
+- **Workers** — local Lua job hosts, each with its own sandbox/log
+- **Scripts** — write, save and run sandboxed Lua from the `scripts/` folder
+- **Notes** — saved locally
+
+### Theme and branding
+The UI follows [planmd.id](https://github.com/gathanega/planmd.id)'s design
+tokens — teal (`#4fc3d4`) accents, coral (`#f2523f`) brand, Plus Jakarta Sans +
+JetBrains Mono — with a **light/dark toggle** in the header (persisted). The
+sidebar shows the **aokimarket** logo on a light tile. See `AGENTS.md` §5 for how
+the theme is wired and `SKILLS.md` for the anti-slop rules.
+
+### Lua sandbox
+The Simulation/Workers/Scripts pages embed a real **Lua 5.5** runtime (`lupa`)
+with a safe, local-only API: `print`, `log`, `sleep`, `now`, `after`, `every`,
+`stopTimer`, `file.read/write` (confined to `scripts/`), a `worker` table, and a
+grid-simulation runner. Sandbox hardening:
+
+- no `os`, `io`, `require`, `debug`, `package`, or `load*` (verified absent)
+- **every** host callable is wrapped in a Lua closure, so `__globals__` /
+  `__self__` are unreachable (0 leaks across all 19 host callables — see
+  `docs/aokihub_rea.md` §7.4)
+- runaway loops are interrupted by a Lua count hook
+
+### Protocol pages (`mock_proto.py`)
+Four pages teach how game clients are structured — and detected — **without any
+client to any game**. The protocol is invented for this app: a 6-byte header
+(`u32 length` + `u16 opcode`), a length cap, opcode gating on session state, a
+per-session token, and bounded payload readers.
+
+```powershell
 python aokihub/fuzz.py        # standalone fuzz run
 ```
 
-What it deliberately does **not** do:
+What it deliberately does **not** do: no connection to Growtopia or any
+external host; no real wire format, encryption or endpoints; no game account or
+credential handling. Framing, ordering, session state and error handling are
+protocol-independent — learn them here, and you cannot get banned doing it.
 
-- no connection to Growtopia or any external host (the server binds
-  `127.0.0.1` and the tests assert that)
-- no real wire format, encryption, or endpoints
-- no game account, credential, or session handling
+### Items page (`items.dat`)
+The **Items** page loads and browses an `items.dat` file (search by name/ID;
+shows ID, name, rarity, grow time, description). Files are opened **read-only**.
+`aokihub/items_dat.py` decodes the format directly; names are XOR-encrypted with
+`PBG892FXX982ABC*` at `(id + i) % 15`. Verified byte-exact for format **v27** on
+the bundled sample (truncated header is reported, not failed).
 
-The point is that framing, ordering, session state and error handling are
-protocol-independent. You can learn them here; you cannot get banned doing it.
+---
 
-```
-aokihub → Start server → Connect → Ping (refused) → Login demo/demo → Say → Who
-```
-
-### Login Lab (`login_gui.py`)
+## Login Lab (`login_gui.py`)
 
 A self-contained **mock login surface** on `127.0.0.1` that mimics a game login
 UX — handshake, states, errors, a lobby — without any real protocol, address or
@@ -173,10 +178,10 @@ cd aokihub
 python login_gui.py
 ```
 
-**Login flow.** The client state machine is
-`DISCONNECTED → CONNECTED → AUTHENTICATING → LOGGED_IN → IN_WORLD`. The
-handshake is ordered: `hello → version check → auth request → auth result →
-enter world`. Bad input produces a specific, mapped error code:
+**Login flow.** State machine:
+`DISCONNECTED → CONNECTED → AUTHENTICATING → LOGGED_IN → IN_WORLD`. Handshake:
+`hello → version check → auth request → auth result → enter world`. Mapped
+error codes:
 
 | Code | Meaning |
 |---|---|
@@ -187,24 +192,19 @@ enter world`. Bad input produces a specific, mapped error code:
 | `E_LOCKED_OUT` | too many failed attempts (temporary) |
 | `E_TOKEN_EXPIRED` | saved/refreshed token is no longer valid |
 
-**Storage.** `accounts.py` uses SQLite; passwords are hashed (argon2id, with a
-stdlib PBKDF2-HMAC-SHA256 fallback so a bare install still works) and the
-algorithm is stored with the digest. "Remember me" persists a **token** (with
-expiry, refresh and revoke) — never the password.
+**Storage.** SQLite; passwords are hashed (argon2id, with a stdlib
+PBKDF2-HMAC-SHA256 fallback) and the algorithm is stored with the digest.
+"Remember me" persists a **token** (with expiry, refresh and revoke) — never the
+password.
 
 **GUI.** GrowID + masked password with a **show/hide** toggle; **Login**,
-**Guest** and **Register**; a register form with **live validation**
-(✓ / mismatch); **Remember me** and **Auto-login on start**; a status bar with
-the connection state and mapped error text; buttons disabled while
-authenticating (with a spinner); a **lobby** view showing username/state and a
-**Logout**; a **collapsible live event log**; and a **Lua panel** (script box,
-file picker, Run/Stop, output). Network and Lua run **off the UI thread**.
+**Guest** and **Register**; a register form with **live validation**; **Remember
+me** and **Auto-login on start**; a status bar with the connection state and
+mapped error text; buttons disabled while authenticating (with a spinner); a
+**lobby** view; a **collapsible live event log**; and a **Lua panel**. Network
+and Lua run **off the UI thread**.
 
-**Lua API.** Scripts drive the **same** core the GUI does, so state stays in
-sync. The sandbox has no `os`, `io` or `require`, and enforces instruction and
-time limits. Every host function is wrapped in a Lua closure, so neither
-`__globals__` nor `__self__` is reachable from a script (0 leaks across all 19
-host callables — see `docs/aokihub_rea.md` §7.4):
+**Lua API.** Scripts drive the **same** core the GUI does:
 
 ```lua
 client.connect()                 client.get_state()
@@ -214,74 +214,30 @@ client.guest(name)               client.logout()
 ```
 
 Events: `on_connected`, `on_login_success`, `on_login_failed(reason)`,
-`on_disconnect`, `on_message`. See
-`aokihub/scripts/login_and_greet.lua`, `auto_reconnect.lua` (retry limit) and
+`on_disconnect`, `on_message`. Examples:
+`aokihub/scripts/login_and_greet.lua`, `auto_reconnect.lua` (retry limit),
 `two_accounts.lua` (two independent sessions on separate ports).
 
-**Design decisions.** Loopback is enforced in code (`AuthTransport` refuses any
-non-loopback host); the mock auth handshake is a *separate* module
-(`auth_proto.py`) reusing `mock_proto`'s framing, so the existing fuzzer/tests
-are unaffected; distinct `E_UNKNOWN_ACCOUNT` / `E_WRONG_PASSWORD` codes are kept
-on purpose for teaching (enumeration caveat documented); and "two accounts at
-once" is honest — `client.session(port)` returns an independent core + transport
-rather than pretending a single core is multi-session.
+**Design decisions.** Loopback is enforced in code; the mock handshake is a
+*separate* module (`auth_proto.py`) reusing `mock_proto`'s framing; distinct
+`E_UNKNOWN_ACCOUNT` / `E_WRONG_PASSWORD` codes are kept on purpose for teaching;
+"two accounts at once" is honest — `client.session(port)` returns an independent
+core + transport.
 
-**Tests.**
-```powershell
-python -m pytest tests -q     # 49 tests: sandbox + protocol + fuzzer + auth
-```
-`tests/test_auth.py` covers valid login, wrong password, lockout, token expiry,
-token reuse after logout, concurrent sessions, and GUI-to-core logic (form
-validation and state→UI mapping, headless).
+---
 
-### Items page (`items.dat`)
+## Working with AI agents
 
-The **Items** page loads and browses an `items.dat` file. It searches by name or
-ID and shows each item's ID, name, rarity, grow time and description. Files are
-opened **read-only**; nothing is executed, extracted or uploaded.
+This repo ships an agent context pack in the [planmd.id](https://github.com/gathanega/planmd.id)
+style:
 
-`aokihub/items_dat.py` decodes the format directly (little-endian):
+- **`AGENTS.md`** — the PRD: what the app is, how it is wired, hard boundaries,
+  the UI/theme contract, Login Lab flow, sandbox rules, and a PR checklist.
+- **`SKILLS.md`** — implementation conventions and anti-slop rules (reuse the
+  palette/helpers, keep the sandbox closed, never block the UI thread).
 
-| Part | Layout |
-|---|---|
-| Header | `i16 version`, `i32 item_count` |
-| Strings | `u16 length` + bytes; item **names** are XOR-encrypted with `PBG892FXX982ABC*` at `(id + i) % 15` |
-| Record | fixed fields, plus version-gated tails for v11–v27 |
-
-Verified byte-exact for format **v27** (sequential IDs, correct names/textures)
-on the bundled sample — **16,089 records**. The sample header declares 16,434,
-so the file is truncated and the page reports that instead of failing; decoding
-stops cleanly at the last complete record. You can point the page at any other
-`items.dat` with **Browse**.
-
-### Run the prebuilt app
-Download `releases/aokihub.exe` and run it. No install needed.
-
-### Run from source
-```powershell
-cd aokihub
-python app.py        # the main aokihub app
-python login_gui.py  # the Login Lab (mock login surface)
-```
-
-### Rebuild the .exe
-```powershell
-cd aokihub
-powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
-```
-Requires Python 3.10+ (Tkinter included) and PyInstaller.
-
-A GitHub Actions workflow (`.github/workflows/build.yml`) also builds the
-`.exe` from source on every push, uploads it as an artifact, and attaches it to
-the release when you push a `v*` tag.
-
-State/notes are written to `%LOCALAPPDATA%\aokihub\` when running the `.exe`.
-
-### Dependencies
-```powershell
-pip install -r requirements.txt       # detection examples
-pip install -r requirements-dev.txt   # + PyInstaller (build)
-```
+Point any coding agent at these two files first; they are kept in sync with the
+code.
 
 ---
 
@@ -300,17 +256,6 @@ powershell -ExecutionPolicy Bypass -File .\tools\quarantine-lucifer.ps1 -Force
 ```
 Never executes a sample; records SHA-256 manifests and can restore.
 
-### Improved rules — `detection/themida_growtopia_rewritten.yar`
-Four separately-addressable rules (YARA has no variables, so config = rule
-selection):
-
-| Rule | Needs plaintext strings | Confidence |
-|---|---|---|
-| `THEMIDA_GT_strict` | yes | high |
-| `THEMIDA_GT_nostrings` | no (works on encrypted samples) | medium-high |
-| `THEMIDA_GT_portable` | no (no modules required) | low-medium |
-| `THEMIDA_GT_hash` | — | definitive |
-
 ### Scan examples
 ```powershell
 pip install yara-python          # for yara_scan.py
@@ -324,13 +269,12 @@ python examples\detect.py "C:\path\to\scan"
 > Treat `THEMIDA_GT_nostrings` / `THEMIDA_GT_portable` as triage signals; the
 > hash rules are the only definitive ones.
 
-
 ---
 
 ## ⚠️ Malware samples are NOT included
 The original `Lucifer v2.89.exe` and its `items.dat` are **deliberately
-excluded** from this repository. Do not run them. Hashes for blocklisting are
-in the triage report.
+excluded** from this repository. Do not run them. Hashes for blocklisting are in
+the triage report.
 
 ## License
 MIT — see `LICENSE`.

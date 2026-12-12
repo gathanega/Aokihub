@@ -55,18 +55,143 @@ STATE_FILE = os.path.join(DATA_DIR, "aokihub_state.json")
 NOTES_FILE = os.path.join(DATA_DIR, "aokihub_notes.txt")
 
 # ------------------------------- theme -------------------------------------
-BG      = "#08080a"
-SIDEBAR = "#0f0f12"
-PANEL   = "#141418"
-PANEL2  = "#1c1c22"
-BORDER  = "#26262e"
-FG      = "#ececf1"
-MUTED   = "#8b8b96"
-ACCENT  = "#ff2d55"
-ACCENT2 = "#ff5c7a"
-OK      = "#31d07a"
-WARN    = "#ffb020"
-BAD     = "#ff4d4f"
+# Palette and type scale follow the planmd.id design system (see
+# github.com/gathanega/planmd.id -> packages/ui/src/styles/globals.css).
+# Both a light and a dark variant are defined; the app can switch live.
+THEMES = {
+    "dark": {
+        "BG":      "#081a1f",   # --background
+        "SIDEBAR": "#05141a",   # --sidebar
+        "PANEL":   "#0e262c",   # --card
+        "PANEL2":  "#143038",   # --secondary / --muted
+        "BORDER":  "#1f3e47",   # --border
+        "FG":      "#e8f4f6",   # --foreground
+        "MUTED":   "#8fb0b8",   # --muted-foreground
+        "ACCENT":  "#4fc3d4",   # --primary (teal)
+        "ACCENT2": "#3aa9ba",   # hover
+        "BRAND":   "#f2523f",   # --brand (coral, planmd mark)
+        "OK":      "#4cd08a",
+        "WARN":    "#f2c14e",
+        "BAD":     "#f0868a",
+        "LOGO_TILE": "#f4f6f7",  # light tile behind the black aokimarket mark
+    },
+    "light": {
+        "BG":      "#f3f6f7",   # --background
+        "SIDEBAR": "#0b2b33",   # --sidebar (still dark: planmd keeps it teal)
+        "PANEL":   "#ffffff",   # --card
+        "PANEL2":  "#eef3f4",   # --secondary
+        "BORDER":  "#dfe7e9",   # --border
+        "FG":      "#0f2328",   # --foreground
+        "MUTED":   "#5d7178",   # --muted-foreground
+        "ACCENT":  "#0b7a8c",   # --primary
+        "ACCENT2": "#0a6b7b",   # hover
+        "BRAND":   "#f2523f",   # --brand
+        "OK":      "#0b7a3e",
+        "WARN":    "#855600",
+        "BAD":     "#b8302f",
+        "LOGO_TILE": "#f4f6f7",
+    },
+}
+
+# Type scale: planMD uses Plus Jakarta Sans (UI) + JetBrains Mono (code).
+FONT_UI = "Plus Jakarta Sans"
+FONT_MONO = "JetBrains Mono"
+
+# Sidebar is always dark teal (as in planmd), so its text stays light in both
+# themes. These are fixed, not part of the switchable palette.
+SIDEBAR_FG = "#eef7f9"        # fixed light text; not equal to any palette FG
+SIDEBAR_MUTED = "#7fa0a8"     # fixed light-muted; not equal to any palette MUTED
+SIDEBAR_ACTIVE = "#123a43"   # subtle teal highlight (--sidebar-accent)
+
+# Active theme is a set of module-level names so the ~200 literal call sites
+# keep working unchanged. `apply_theme()` / `set_theme()` rebinds them and
+# `recolor_tree()` repaints widgets in place.
+BG = SIDEBAR = PANEL = PANEL2 = BORDER = FG = MUTED = ""
+ACCENT = ACCENT2 = BRAND = OK = WARN = BAD = LOGO_TILE = ""
+
+# Role -> palette key, used to recolor existing widgets on a theme switch.
+_THEME_KEYS = ("BG", "SIDEBAR", "PANEL", "PANEL2", "BORDER", "FG", "MUTED",
+               "ACCENT", "ACCENT2", "BRAND", "OK", "WARN", "BAD", "LOGO_TILE")
+_COLOR_TO_KEY = {}      # current color hex -> role key
+_widget_roles = []      # [(widget, kind, role_key)] captured at build time
+
+
+def set_theme(name):
+    """Rebind the module-level palette globals to `name` ('dark' | 'light')."""
+    global _COLOR_TO_KEY
+    pal = THEMES.get(name, THEMES["dark"])
+    g = globals()
+    for k in _THEME_KEYS:
+        g[k] = pal[k]
+    _COLOR_TO_KEY = {pal[k]: k for k in _THEME_KEYS}
+    return name
+
+
+def resolve_color(value, kind):
+    """Map a literal color to a role key so it can be re-themed later."""
+    if value in _COLOR_TO_KEY:
+        return _COLOR_TO_KEY[value]
+    return None
+
+
+set_theme("dark")
+
+
+# --- theme-aware widgets ---------------------------------------------------
+# Instead of editing every call site, wrap the Tk widget constructors once so
+# each widget remembers the palette ROLE of its bg/fg. `recolor_tree()` can then
+# repaint the whole UI when the theme flips.
+def _install_theme_hooks():
+    import functools
+
+    kinds = ["Frame", "Label", "Button", "Entry", "Text", "Checkbutton",
+             "Canvas", "Listbox", "Menubutton", "Radiobutton", "Spinbox",
+             "Toplevel"]
+    for kind in kinds:
+        cls = getattr(tk, kind, None)
+        if cls is None:
+            continue
+        orig_init = cls.__init__
+
+        def make(orig_init=orig_init, kind=kind):
+            @functools.wraps(orig_init)
+            def wrapper(self, *args, **kw):
+                roles = {}
+                for opt in ("bg", "background"):
+                    k = resolve_color(kw.get(opt), "bg")
+                    if k:
+                        roles["bg"] = k
+                for opt in ("fg", "foreground"):
+                    k = resolve_color(kw.get(opt), "fg")
+                    if k:
+                        roles["fg"] = k
+                orig_init(self, *args, **kw)
+                if roles:
+                    self._aoki_roles = roles
+                    _widget_roles.append((self, kind, roles))
+            return wrapper
+
+        cls.__init__ = make()
+
+
+def recolor_tree(root):
+    """Repaint every hooked widget from the active palette."""
+    for w, kind, roles in list(_widget_roles):
+        try:
+            if not w.winfo_exists():
+                continue
+            opts = {}
+            if "bg" in roles:
+                opts["bg"] = globals()[roles["bg"]]
+            if "fg" in roles:
+                opts["fg"] = globals()[roles["fg"]]
+            if opts:
+                w.configure(**opts)
+        except Exception:
+            pass
+
+
+_install_theme_hooks()
 
 TASK_TYPES = ["Farm", "Plant", "Splice", "Rotation", "Harvest", "Other"]
 
@@ -85,6 +210,29 @@ ITEMS_CANDIDATES = [
 RARITY_NAMES = {0: "Common", 1: "Uncommon", 2: "Rare", 3: "Legendary"}
 
 
+def fonts_available():
+    """Return (ui_font, mono_font) actually present, with safe fallbacks."""
+    try:
+        import tkinter.font as tkfont
+        fams = set(tkfont.families())
+    except Exception:
+        fams = set()
+    ui = FONT_UI if FONT_UI in fams else "Segoe UI"
+    mono = FONT_MONO if FONT_MONO in fams else "Consolas"
+    return ui, mono
+
+
+UI_FONT, MONO_FONT = "Segoe UI", "Consolas"
+
+
+def ui(size=10, weight="normal"):
+    return (UI_FONT, size, weight)
+
+
+def mono(size=10, weight="normal"):  # noqa: F811 - shadows the palette name
+    return (MONO_FONT, size, weight)
+
+
 def card(parent, **kw):
     return tk.Frame(parent, bg=PANEL, highlightbackground=BORDER,
                     highlightthickness=1, bd=0, **kw)
@@ -93,9 +241,22 @@ def card(parent, **kw):
 class AokiHub(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("aokihub")
-        self.geometry("1120x700")
-        self.minsize(940, 580)
+        self.title("aokimarket · aokihub")
+        self.geometry("1160x720")
+        self.minsize(960, 600)
+
+        global UI_FONT, MONO_FONT
+        UI_FONT, MONO_FONT = fonts_available()
+
+        # Load persisted theme (falls back to dark).
+        try:
+            self._theme_name = self._load_state().get("theme", "dark")
+        except Exception:
+            self._theme_name = "dark"
+        if self._theme_name not in THEMES:
+            self._theme_name = "dark"
+        set_theme(self._theme_name)
+        _widget_roles.clear()
         self.configure(bg=BG)
 
         self.state = self._load_state()
@@ -120,11 +281,6 @@ class AokiHub(tk.Tk):
 
         self.planner_running = False
 
-        self._timer_total = 0
-        self._timer_left = 0
-        self._timer_running = False
-        self._timer_job = None
-
         self._setup_style()
         self._build_layout()
         self._load_notes()
@@ -143,7 +299,7 @@ class AokiHub(tk.Tk):
             pass
         style.configure(".", background=BG, foreground=FG,
                         fieldbackground=PANEL2, bordercolor=BORDER,
-                        focuscolor=ACCENT, font=("Segoe UI", 10))
+                        focuscolor=ACCENT, font=ui(10))
         style.configure("TCombobox", fieldbackground=PANEL2, background=PANEL2,
                         foreground=FG, arrowcolor=FG, selectbackground=PANEL2,
                         selectforeground=FG)
@@ -151,10 +307,10 @@ class AokiHub(tk.Tk):
                   fieldbackground=[("readonly", PANEL2)],
                   foreground=[("readonly", FG)])
         style.configure("Treeview", background=PANEL, fieldbackground=PANEL,
-                        foreground=FG, bordercolor=BORDER, rowheight=27,
+                        foreground=FG, bordercolor=BORDER, rowheight=28,
                         borderwidth=0)
         style.configure("Treeview.Heading", background=PANEL2, foreground=MUTED,
-                        relief="flat", font=("Segoe UI Semibold", 10))
+                        relief="flat", font=ui(10, "bold"))
         style.map("Treeview",
                   background=[("selected", ACCENT)],
                   foreground=[("selected", "#ffffff")])
@@ -164,54 +320,100 @@ class AokiHub(tk.Tk):
         style.configure("TSpinbox", fieldbackground=PANEL2, foreground=FG,
                         arrowcolor=FG, background=PANEL2)
 
+    def _toggle_theme(self):
+        self._theme_name = "light" if self._theme_name == "dark" else "dark"
+        set_theme(self._theme_name)
+        self.state["theme"] = self._theme_name
+        self._save_state()
+        self.configure(bg=BG)
+        recolor_tree(self)
+        self._setup_style()
+        # Re-render dynamic bits that blend colors themselves.
+        if hasattr(self, "theme_btn"):
+            self.theme_btn.configure(text=self._theme_label())
+        self._show_page(self._current_page)
+
+    def _theme_label(self):
+        return "☾  Dark" if self._theme_name == "light" else "☀  Light"
+
     # ----------------------------- layout -----------------------------------
     def _build_layout(self):
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
+        self._current_page = "dashboard"
 
-        side = tk.Frame(self, bg=SIDEBAR, width=224)
+        side = tk.Frame(self, bg=SIDEBAR, width=232)
         side.grid(row=0, column=0, sticky="ns")
         side.grid_propagate(False)
+        self._sidebar = side
 
+        # Brand: aokimarket logo on a light tile + wordmark.
         brand = tk.Frame(side, bg=SIDEBAR)
-        brand.pack(fill="x", padx=20, pady=(22, 18))
-        tk.Label(brand, text="aokihub", bg=SIDEBAR, fg=ACCENT,
-                 font=("Segoe UI Semibold", 20)).pack(anchor="w")
-        tk.Label(brand, text="offline planner", bg=SIDEBAR, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(anchor="w")
+        brand.pack(fill="x", padx=18, pady=(20, 16))
+        self.logo_img = self._load_logo(34)
+        tile = tk.Frame(brand, bg=LOGO_TILE, highlightbackground=LOGO_TILE,
+                        highlightthickness=0)
+        tile.pack(side="left")
+        if self.logo_img is not None:
+            tk.Label(tile, image=self.logo_img, bg=LOGO_TILE,
+                     bd=0).pack(padx=8, pady=8)
+        else:
+            tk.Label(tile, text="A", bg=LOGO_TILE, fg="#000000",
+                     font=ui(18, "bold")).pack(padx=12, pady=8)
+        namebox = tk.Frame(brand, bg=SIDEBAR)
+        namebox.pack(side="left", padx=(10, 0))
+        tk.Label(namebox, text="aokimarket", bg=SIDEBAR, fg=SIDEBAR_FG,
+                 font=ui(15, "bold")).pack(anchor="w")
+        tk.Label(namebox, text="aokihub studio", bg=SIDEBAR, fg=SIDEBAR_MUTED,
+                 font=ui(9)).pack(anchor="w")
 
         self.nav_buttons = {}
-        for name, label in [("dashboard", "Dashboard"), ("catalog", "Catalog"),
-                            ("items", "Items"), ("planner", "Planner"),
-                            ("timers", "Timers"),
-                            ("simulation", "Simulation"),
-                            ("protocol", "Protocol"),
-                            ("localproto", "Local Protocol"),
-                            ("fuzzer", "Fuzzer"),
-                            ("detection", "Detection"),
-                            ("workers", "Workers"), ("scripts", "Scripts"),
-                            ("notes", "Notes"), ("about", "About")]:
-            b = tk.Button(side, text="  " + label, anchor="w", bd=0,
-                          bg=SIDEBAR, fg=MUTED, activebackground=PANEL2,
-                          activeforeground=FG, font=("Segoe UI", 11),
-                          padx=14, pady=9, cursor="hand2",
+        NAV = [("dashboard", "Dashboard"), ("catalog", "Catalog"),
+               ("items", "Items"), ("planner", "Planner"),
+               ("simulation", "Simulation"),
+               ("protocol", "Protocol"),
+               ("localproto", "Local Protocol"),
+               ("fuzzer", "Fuzzer"),
+               ("detection", "Detection"),
+               ("workers", "Workers"), ("scripts", "Scripts"),
+               ("notes", "Notes"), ("about", "About")]
+        for name, label in NAV:
+            row = tk.Frame(side, bg=SIDEBAR)
+            row.pack(fill="x", padx=10, pady=1)
+            acc = tk.Frame(row, bg=SIDEBAR, width=3)
+            acc.pack(side="left", fill="y")
+            b = tk.Button(row, text="  " + label, anchor="w", bd=0,
+                          bg=SIDEBAR, fg=SIDEBAR_MUTED, activebackground=PANEL2,
+                          activeforeground=SIDEBAR_FG, font=ui(11),
+                          padx=12, pady=8, cursor="hand2",
                           command=lambda n=name: self._show_page(n))
-            b.pack(fill="x", padx=10, pady=1)
-            self.nav_buttons[name] = b
+            b.pack(side="left", fill="x", expand=True)
+            self.nav_buttons[name] = (b, acc, row)
 
         tk.Label(side, text="local only  •  loopback lab  •  no game", bg=SIDEBAR,
-                 fg="#55555f", font=("Segoe UI", 8)).pack(side="bottom",
-                                                          pady=14)
+                 fg=SIDEBAR_MUTED, font=ui(8)).pack(side="bottom", pady=14)
 
         self.main = tk.Frame(self, bg=BG)
-        self.main.grid(row=0, column=1, sticky="nsew", padx=22, pady=20)
+        self.main.grid(row=0, column=1, sticky="nsew")
+
+        # Top bar holds the theme toggle (each page renders its own heading).
+        topbar = tk.Frame(self.main, bg=BG)
+        topbar.pack(fill="x", padx=24, pady=(16, 0))
+        self.topbar = topbar
+        self.theme_btn = tk.Button(
+            topbar, text=self._theme_label(), command=self._toggle_theme,
+            bg=PANEL2, fg=FG, activebackground=BORDER, activeforeground=FG,
+            bd=0, font=ui(9), padx=12, pady=5, cursor="hand2")
+        self.theme_btn.pack(side="right")
+
+        self.body = tk.Frame(self.main, bg=BG)
+        self.body.pack(fill="both", expand=True, padx=24, pady=(10, 20))
 
         self.pages = {}
         for name, builder in [("dashboard", self._page_dashboard),
                               ("catalog", self._page_catalog),
                               ("items", self._page_items),
                               ("planner", self._page_planner),
-                              ("timers", self._page_timers),
                               ("simulation", self._page_simulation),
                               ("protocol", self._page_protocol),
                               ("localproto", self._page_localproto),
@@ -221,22 +423,48 @@ class AokiHub(tk.Tk):
                               ("scripts", self._page_scripts),
                               ("notes", self._page_notes),
                               ("about", self._page_about)]:
-            f = tk.Frame(self.main, bg=BG)
+            f = tk.Frame(self.body, bg=BG)
             f.grid(row=0, column=0, sticky="nsew")
             self.pages[name] = f
             builder(f)
 
+    def _load_logo(self, size):
+        """Load the aokimarket mark as a Tk image, or None if unavailable."""
+        path = os.path.join(BUNDLE_DIR, "assets", "logo.png")
+        try:
+            if not os.path.exists(path):
+                path = os.path.join(APP_DIR, "assets", "logo.png")
+            img = tk.PhotoImage(file=path)
+            factor = max(1, round(img.width() / size))
+            if factor > 1:
+                img = img.subsample(factor, factor)
+            return img
+        except Exception:
+            return None
+
+    _PAGE_TITLES = {
+        "dashboard": "Dashboard", "catalog": "Catalog", "items": "Items",
+        "planner": "Planner", "simulation": "Simulation", "protocol": "Protocol",
+        "localproto": "Local Protocol", "fuzzer": "Fuzzer",
+        "detection": "Detection", "workers": "Workers", "scripts": "Scripts",
+        "notes": "Notes", "about": "About",
+    }
+
     def _show_page(self, name):
+        self._current_page = name
         self.pages[name].tkraise()
-        for n, b in self.nav_buttons.items():
+        for n, (b, acc, row) in self.nav_buttons.items():
             if n == name:
-                b.configure(bg=PANEL, fg=FG)
+                b.configure(bg=SIDEBAR_ACTIVE, fg=SIDEBAR_FG)
+                acc.configure(bg=ACCENT)
             else:
-                b.configure(bg=SIDEBAR, fg=MUTED)
+                b.configure(bg=SIDEBAR, fg=SIDEBAR_MUTED)
+                acc.configure(bg=SIDEBAR)
 
     # --------------------------- helpers ------------------------------------
     def _load_state(self):
-        default = {"tasks": [], "last_catalog": "", "last_items": "", "notes": ""}
+        default = {"tasks": [], "last_catalog": "", "last_items": "", "notes": "",
+                   "theme": "dark"}
         try:
             with open(STATE_FILE, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
@@ -300,9 +528,9 @@ class AokiHub(tk.Tk):
     # --------------------------- dashboard ----------------------------------
     def _page_dashboard(self, f):
         tk.Label(f, text="Dashboard", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+                 font=ui(22, "bold")).pack(anchor="w")
         tk.Label(f, text="Local planning only  •  no game control  •  no networking",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
                                                               pady=(2, 16))
 
         row = tk.Frame(f, bg=BG)
@@ -312,9 +540,9 @@ class AokiHub(tk.Tk):
             c = card(parent)
             c.pack(side="left", fill="both", expand=True, padx=(0, 12))
             tk.Label(c, text=label, bg=PANEL, fg=MUTED,
-                     font=("Segoe UI", 9)).pack(anchor="w", padx=16, pady=(14, 0))
+                     font=ui(9)).pack(anchor="w", padx=16, pady=(14, 0))
             v = tk.Label(c, text=value, bg=PANEL, fg=color,
-                         font=("Segoe UI Semibold", 26))
+                         font=ui(26, "bold"))
             v.pack(anchor="w", padx=16, pady=(0, 14))
             return v
 
@@ -327,31 +555,30 @@ class AokiHub(tk.Tk):
         c = card(f)
         c.pack(fill="x", pady=(16, 0))
         tk.Label(c, text="Quick start", bg=PANEL, fg=FG,
-                 font=("Segoe UI Semibold", 12)).pack(anchor="w", padx=16, pady=(14, 6))
+                 font=ui(12, "bold")).pack(anchor="w", padx=16, pady=(14, 6))
         for line in [
             "• Catalog — load a pack.json to browse item packs (read-only).",
             "• Planner — add Farm / Plant / Splice / Rotation tasks with local countdowns.",
             "• Workers — local Lua job hosts, each with its own sandbox and log.",
             "• Scripts — write and run sandboxed Lua from the scripts folder.",
-            "• Timers — a simple countdown timer.",
             "• Notes — scratch pad saved next to the app.",
         ]:
             tk.Label(c, text=line, bg=PANEL, fg=MUTED,
-                     font=("Segoe UI", 10)).pack(anchor="w", padx=16)
+                     font=ui(10)).pack(anchor="w", padx=16)
         tk.Frame(c, bg=PANEL, height=12).pack()
 
     # ---------------------------- catalog -----------------------------------
     def _page_catalog(self, f):
         tk.Label(f, text="Catalog", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+                 font=ui(22, "bold")).pack(anchor="w")
         tk.Label(f, text="Read-only view of a local pack.json config",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
                                                               pady=(2, 14))
 
         bar = tk.Frame(f, bg=BG)
         bar.pack(fill="x", pady=(0, 10))
         self.catalog_entry = tk.Entry(bar, bg=PANEL2, fg=FG, bd=0,
-                                      insertbackground=FG, font=("Segoe UI", 10))
+                                      insertbackground=FG, font=ui(10))
         self.catalog_entry.pack(side="left", fill="x", expand=True, ipady=7, padx=(0, 8))
         if self.catalog_path:
             self.catalog_entry.insert(0, self.catalog_path)
@@ -399,16 +626,16 @@ class AokiHub(tk.Tk):
 
     def _page_items(self, f):
         tk.Label(f, text="Items", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+                 font=ui(22, "bold")).pack(anchor="w")
         self.items_status = tk.Label(
             f, text="Read-only item database — no file is ever modified",
-            bg=BG, fg=MUTED, font=("Segoe UI", 10))
+            bg=BG, fg=MUTED, font=ui(10))
         self.items_status.pack(anchor="w", pady=(2, 14))
 
         bar = tk.Frame(f, bg=BG)
         bar.pack(fill="x", pady=(0, 8))
         self.items_entry = tk.Entry(bar, bg=PANEL2, fg=FG, bd=0,
-                                    insertbackground=FG, font=("Segoe UI", 10))
+                                    insertbackground=FG, font=ui(10))
         self.items_entry.pack(side="left", fill="x", expand=True, ipady=7,
                               padx=(0, 8))
         if self.items_path:
@@ -419,13 +646,13 @@ class AokiHub(tk.Tk):
         search = tk.Frame(f, bg=BG)
         search.pack(fill="x", pady=(0, 10))
         tk.Label(search, text="Search", bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(side="left", padx=(0, 8))
+                 font=ui(9)).pack(side="left", padx=(0, 8))
         self.items_search = tk.Entry(search, bg=PANEL2, fg=FG, bd=0,
-                                     insertbackground=FG, font=("Segoe UI", 10))
+                                     insertbackground=FG, font=ui(10))
         self.items_search.pack(side="left", fill="x", expand=True, ipady=6)
         self.items_search.bind("<KeyRelease>", lambda _e: self._filter_items())
         self.items_count = tk.Label(search, text="", bg=BG, fg=MUTED,
-                                    font=("Segoe UI", 9))
+                                    font=ui(9))
         self.items_count.pack(side="left", padx=(10, 0))
 
         wrap = tk.Frame(f, bg=BG)
@@ -451,7 +678,7 @@ class AokiHub(tk.Tk):
         info = card(f)
         info.pack(fill="x", pady=(10, 0))
         self.items_info = tk.Label(info, text="Select an item to see its info.",
-                                   bg=PANEL, fg=MUTED, font=("Segoe UI", 10),
+                                   bg=PANEL, fg=MUTED, font=ui(10),
                                    anchor="w", justify="left", wraplength=900)
         self.items_info.pack(fill="x", padx=16, pady=10)
 
@@ -575,9 +802,9 @@ class AokiHub(tk.Tk):
     # ---------------------------- planner -----------------------------------
     def _page_planner(self, f):
         tk.Label(f, text="Planner", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+                 font=ui(22, "bold")).pack(anchor="w")
         tk.Label(f, text="Local countdown reminders only — nothing is sent anywhere",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
                                                               pady=(2, 14))
 
         form = card(f)
@@ -586,25 +813,25 @@ class AokiHub(tk.Tk):
         inner.pack(fill="x", padx=16, pady=14)
 
         tk.Label(inner, text="Type", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w")
+                 font=ui(9)).grid(row=0, column=0, sticky="w")
         self.p_type = ttk.Combobox(inner, values=TASK_TYPES, state="readonly", width=12)
         self.p_type.current(0)
         self.p_type.grid(row=1, column=0, padx=(0, 10))
 
         tk.Label(inner, text="Target / item", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).grid(row=0, column=1, sticky="w")
+                 font=ui(9)).grid(row=0, column=1, sticky="w")
         self.p_target = tk.Entry(inner, bg=PANEL2, fg=FG, bd=0, width=24,
                                  insertbackground=FG)
         self.p_target.grid(row=1, column=1, padx=(0, 10), ipady=5)
 
         tk.Label(inner, text="Qty", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).grid(row=0, column=2, sticky="w")
+                 font=ui(9)).grid(row=0, column=2, sticky="w")
         self.p_qty = ttk.Spinbox(inner, from_=1, to=9999, width=6)
         self.p_qty.set(1)
         self.p_qty.grid(row=1, column=2, padx=(0, 10))
 
         tk.Label(inner, text="Interval (sec)", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).grid(row=0, column=3, sticky="w")
+                 font=ui(9)).grid(row=0, column=3, sticky="w")
         self.p_interval = ttk.Spinbox(inner, from_=1, to=86400, width=8)
         self.p_interval.set(60)
         self.p_interval.grid(row=1, column=3, padx=(0, 10))
@@ -620,7 +847,7 @@ class AokiHub(tk.Tk):
         self.p_stop.pack(side="left", padx=6)
         self._btn(ctrl, "Clear all", self._clear_tasks).pack(side="left", padx=6)
         self.p_status = tk.Label(ctrl, text="stopped", bg=BG, fg=MUTED,
-                                 font=("Segoe UI", 10))
+                                 font=ui(10))
         self.p_status.pack(side="right")
 
         wrap = tk.Frame(f, bg=BG)
@@ -638,9 +865,9 @@ class AokiHub(tk.Tk):
         vs.pack(side="right", fill="y")
 
         tk.Label(f, text="Log", bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(anchor="w", pady=(10, 2))
+                 font=ui(9)).pack(anchor="w", pady=(10, 2))
         self.log = tk.Text(f, height=6, bg=PANEL, fg=FG, bd=0,
-                           insertbackground=FG, font=("Consolas", 9),
+                           insertbackground=FG, font=mono(9),
                            highlightbackground=BORDER, highlightthickness=1)
         self.log.pack(fill="x")
         self.log.configure(state="disabled")
@@ -714,88 +941,12 @@ class AokiHub(tk.Tk):
         self.log.see("end")
         self.log.configure(state="disabled")
 
-    # ----------------------------- timers -----------------------------------
-    def _page_timers(self, f):
-        tk.Label(f, text="Timers", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
-        tk.Label(f, text="A simple, local countdown timer",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
-                                                              pady=(2, 18))
-
-        c = card(f)
-        c.pack(fill="x")
-        inner = tk.Frame(c, bg=PANEL)
-        inner.pack(pady=28)
-
-        self.timer_label = tk.Label(inner, text="00:00", bg=PANEL, fg=FG,
-                                    font=("Consolas", 52))
-        self.timer_label.pack(pady=(0, 77 - 60))
-
-        row = tk.Frame(inner, bg=PANEL)
-        row.pack(pady=(4, 16))
-        tk.Label(row, text="Minutes", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).grid(row=0, column=0, padx=(0, 6))
-        tk.Label(row, text="Seconds", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).grid(row=0, column=1, padx=(0, 6))
-        self.t_min = ttk.Spinbox(row, from_=0, to=999, width=6)
-        self.t_min.set(5)
-        self.t_min.grid(row=1, column=0, padx=(0, 6))
-        self.t_sec = ttk.Spinbox(row, from_=0, to=59, width=6)
-        self.t_sec.set(0)
-        self.t_sec.grid(row=1, column=1, padx=(0, 6))
-
-        btns = tk.Frame(inner, bg=PANEL)
-        btns.pack()
-        self._btn(btns, "Start", self._timer_start, accent=True).pack(side="left", padx=5)
-        self._btn(btns, "Pause", self._timer_pause).pack(side="left", padx=5)
-        self._btn(btns, "Reset", self._timer_reset).pack(side="left", padx=5)
-
-    def _fmt(self, sec):
-        return "%02d:%02d" % (sec // 60, sec % 60)
-
-    def _timer_start(self):
-        if self._timer_left <= 0:
-            try:
-                self._timer_total = int(self.t_min.get()) * 60 + int(self.t_sec.get())
-            except ValueError:
-                self._timer_total = 0
-            self._timer_left = self._timer_total
-        if self._timer_left <= 0:
-            messagebox.showinfo("aokihub", "Set a duration first.")
-            return
-        self._timer_running = True
-        self._timer_step()
-
-    def _timer_pause(self):
-        self._timer_running = False
-        if self._timer_job:
-            self.after_cancel(self._timer_job)
-            self._timer_job = None
-
-    def _timer_reset(self):
-        self._timer_pause()
-        self._timer_left = 0
-        self.timer_label.configure(text="00:00", fg=FG)
-
-    def _timer_step(self):
-        if not self._timer_running:
-            return
-        self.timer_label.configure(text=self._fmt(self._timer_left),
-                                   fg=ACCENT if self._timer_left <= 10 else FG)
-        if self._timer_left <= 0:
-            self._timer_running = False
-            self.timer_label.configure(text="00:00", fg=OK)
-            self.bell()
-            return
-        self._timer_left -= 1
-        self._timer_job = self.after(1000, self._timer_step)
-
     # ----------------------------- notes ------------------------------------
     def _page_notes(self, f):
         tk.Label(f, text="Notes", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+                 font=ui(22, "bold")).pack(anchor="w")
         tk.Label(f, text="Saved locally to aokihub_notes.txt",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
                                                               pady=(2, 14))
         bar = tk.Frame(f, bg=BG)
         bar.pack(fill="x", pady=(0, 8))
@@ -804,7 +955,7 @@ class AokiHub(tk.Tk):
         self._btn(bar, "Clear", self._clear_notes).pack(side="left", padx=6)
 
         self.notes = tk.Text(f, bg=PANEL, fg=FG, bd=0, insertbackground=FG,
-                             font=("Consolas", 10), wrap="word",
+                             font=mono(10), wrap="word",
                              highlightbackground=BORDER, highlightthickness=1)
         self.notes.pack(fill="both", expand=True)
         self.notes.insert("1.0", self.state.get("notes", ""))
@@ -832,7 +983,7 @@ class AokiHub(tk.Tk):
     # ----------------------------- about ------------------------------------
     def _page_about(self, f):
         tk.Label(f, text="About aokihub", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+                 font=ui(22, "bold")).pack(anchor="w")
         c = card(f)
         c.pack(fill="x", pady=(14, 0))
         text = (
@@ -846,24 +997,24 @@ class AokiHub(tk.Tk):
             "Use it as a safe alternative for planning and reminders."
         )
         tk.Label(c, text=text, bg=PANEL, fg=MUTED, justify="left",
-                 font=("Segoe UI", 10)).pack(anchor="w", padx=18, pady=18)
+                 font=ui(10)).pack(anchor="w", padx=18, pady=18)
 
     # --------------------------- simulation ---------------------------------
     def _page_simulation(self, f):
         tk.Label(f, text="Simulation", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+                 font=ui(22, "bold")).pack(anchor="w")
         tk.Label(f, text="A local grid arena for the Lua sandbox — no game, no network",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
                                                               pady=(2, 14))
 
         bar = tk.Frame(f, bg=BG)
         bar.pack(fill="x", pady=(0, 10))
         tk.Label(bar, text="Script", bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(side="left", padx=(0, 4))
+                 font=ui(9)).pack(side="left", padx=(0, 4))
         self.sim_script = ttk.Combobox(bar, state="readonly", width=20)
         self.sim_script.pack(side="left", padx=4)
         tk.Label(bar, text="Run on", bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(side="left", padx=(12, 4))
+                 font=ui(9)).pack(side="left", padx=(12, 4))
         self.sim_worker = ttk.Combobox(bar, state="readonly", width=16)
         self.sim_worker.pack(side="left", padx=4)
         self._btn(bar, "Run", self._sim_run, accent=True).pack(side="left", padx=6)
@@ -873,7 +1024,7 @@ class AokiHub(tk.Tk):
         self.sim_canvas = tk.Canvas(f, bg="#0d0d10", highlightbackground=BORDER,
                                     highlightthickness=1, bd=0)
         self.sim_canvas.pack(anchor="w")
-        self.sim_info = tk.Label(f, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9))
+        self.sim_info = tk.Label(f, text="", bg=BG, fg=MUTED, font=ui(9))
         self.sim_info.pack(anchor="w", pady=(8, 0))
 
         self._refresh_script_choices()
@@ -942,7 +1093,7 @@ class AokiHub(tk.Tk):
             canvas.create_oval(x0 + 4, y0 + 4, x0 + cell - 4, y0 + cell - 4,
                                fill=col, outline="")
             canvas.create_text(x0 + cell / 2, y0 + cell / 2, text=robot.name[:2],
-                               fill="#0a0a0c", font=("Segoe UI", 8, "bold"))
+                               fill="#0a0a0c", font=ui(8, "bold"))
         if hasattr(self, "sim_info"):
             self.sim_info.configure(text="arena %dx%d  •  robots: %d" % (
                 arena.width, arena.height, len(self.sim.robots)))
@@ -996,10 +1147,10 @@ class AokiHub(tk.Tk):
     # --------------------------- protocol primer ----------------------------
     def _page_protocol(self, f):
         tk.Label(f, text="Protocol primer", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+                 font=ui(22, "bold")).pack(anchor="w")
         tk.Label(f, text="How game clients are layered — documentation only, "
                          "no client to any game",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
                                                               pady=(2, 12))
 
         body = tk.Frame(f, bg=BG)
@@ -1017,7 +1168,7 @@ class AokiHub(tk.Tk):
         for key, label, _text in sections:
             b = tk.Button(left, text="  " + label, anchor="w", bd=0,
                           bg=SIDEBAR, fg=MUTED, activebackground=PANEL2,
-                          activeforeground=FG, font=("Segoe UI", 10),
+                          activeforeground=FG, font=ui(10),
                           padx=10, pady=8, cursor="hand2",
                           command=lambda k=key: self._proto_show(k))
             b.pack(fill="x", pady=1)
@@ -1026,12 +1177,12 @@ class AokiHub(tk.Tk):
         right = tk.Frame(body, bg=BG)
         right.pack(side="left", fill="both", expand=True)
         self.proto_title = tk.Label(right, text="", bg=BG, fg=ACCENT,
-                                    font=("Segoe UI Semibold", 14), anchor="w")
+                                    font=ui(14, "bold"), anchor="w")
         self.proto_title.pack(anchor="w", pady=(0, 8))
         wrap = tk.Frame(right, bg=BG)
         wrap.pack(fill="both", expand=True)
         self.proto_text = tk.Text(wrap, bg=PANEL, fg=FG, bd=0,
-                                  font=("Consolas", 10), wrap="word",
+                                  font=mono(10), wrap="word",
                                   highlightbackground=BORDER,
                                   highlightthickness=1, padx=14, pady=12)
         vs = ttk.Scrollbar(wrap, orient="vertical", command=self.proto_text.yview)
@@ -1058,10 +1209,10 @@ class AokiHub(tk.Tk):
     # ------------------------------- fuzzer ---------------------------------
     def _page_fuzzer(self, f):
         tk.Label(f, text="Fuzzer", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+                 font=ui(22, "bold")).pack(anchor="w")
         tk.Label(f, text="Throw malformed frames at a private loopback server — "
                          "does it survive every one?",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
                                                               pady=(2, 12))
 
         bar = tk.Frame(f, bg=BG)
@@ -1070,7 +1221,7 @@ class AokiHub(tk.Tk):
             side="left", padx=(0, 6))
         self._btn(bar, "Clear", self._fuzz_clear).pack(side="left", padx=6)
         self.fuzz_summary = tk.Label(bar, text="", bg=BG, fg=MUTED,
-                                     font=("Segoe UI Semibold", 10))
+                                     font=ui(10, "bold"))
         self.fuzz_summary.pack(side="left", padx=12)
 
         cols = ("ok", "category", "name", "outcome", "detail")
@@ -1100,7 +1251,7 @@ class AokiHub(tk.Tk):
         self.fuzz_tree.pack(side="left", fill="both", expand=True)
         vs.pack(side="right", fill="y")
         self.fuzz_log = tk.Text(f, height=4, bg=PANEL, fg=MUTED, bd=0,
-                                font=("Consolas", 9), wrap="word",
+                                font=mono(9), wrap="word",
                                 highlightbackground=BORDER,
                                 highlightthickness=1, state="disabled")
         self.fuzz_log.pack(fill="x", pady=(10, 0))
@@ -1153,10 +1304,10 @@ class AokiHub(tk.Tk):
     # ------------------------------ detection -------------------------------
     def _page_detection(self, f):
         tk.Label(f, text="Detection", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+                 font=ui(22, "bold")).pack(anchor="w")
         tk.Label(f, text="How third-party clients are actually identified — "
                          "the defensive counterpart",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
                                                               pady=(2, 12))
 
         body = tk.Frame(f, bg=BG)
@@ -1175,7 +1326,7 @@ class AokiHub(tk.Tk):
         for key, label, _text in sections:
             b = tk.Button(left, text="  " + label, anchor="w", bd=0,
                           bg=SIDEBAR, fg=MUTED, activebackground=PANEL2,
-                          activeforeground=FG, font=("Segoe UI", 10),
+                          activeforeground=FG, font=ui(10),
                           padx=10, pady=8, cursor="hand2",
                           command=lambda k=key: self._detect_show(k))
             b.pack(fill="x", pady=1)
@@ -1184,13 +1335,13 @@ class AokiHub(tk.Tk):
         right = tk.Frame(body, bg=BG)
         right.pack(side="left", fill="both", expand=True)
         self.detect_title = tk.Label(right, text="", bg=BG, fg=ACCENT,
-                                     font=("Segoe UI Semibold", 14),
+                                     font=ui(14, "bold"),
                                      anchor="w")
         self.detect_title.pack(anchor="w", pady=(0, 8))
         wrap = tk.Frame(right, bg=BG)
         wrap.pack(fill="both", expand=True)
         self.detect_text = tk.Text(wrap, bg=PANEL, fg=FG, bd=0,
-                                   font=("Consolas", 10), wrap="word",
+                                   font=mono(10), wrap="word",
                                    highlightbackground=BORDER,
                                    highlightthickness=1, padx=14, pady=12)
         vs = ttk.Scrollbar(wrap, orient="vertical",
@@ -1218,10 +1369,10 @@ class AokiHub(tk.Tk):
     # --------------------------- local protocol -----------------------------
     def _page_localproto(self, f):
         tk.Label(f, text="Local Protocol", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+                 font=ui(22, "bold")).pack(anchor="w")
         self.lp_status = tk.Label(
             f, text="Mock server — binds 127.0.0.1 only. Not Growtopia.",
-            bg=BG, fg=MUTED, font=("Segoe UI", 10))
+            bg=BG, fg=MUTED, font=ui(10))
         self.lp_status.pack(anchor="w", pady=(2, 12))
 
         bar = tk.Frame(f, bg=BG)
@@ -1239,23 +1390,23 @@ class AokiHub(tk.Tk):
         inner.pack(fill="x", padx=14, pady=10)
 
         tk.Label(inner, text="Port", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w")
+                 font=ui(9)).grid(row=0, column=0, sticky="w")
         self.lp_port = tk.Entry(inner, bg=PANEL2, fg=FG, bd=0, width=8,
-                                insertbackground=FG, font=("Segoe UI", 10))
+                                insertbackground=FG, font=ui(10))
         self.lp_port.grid(row=1, column=0, padx=(0, 12), ipady=4)
         self.lp_port.insert(0, "(auto)")
 
         tk.Label(inner, text="User", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).grid(row=0, column=1, sticky="w")
+                 font=ui(9)).grid(row=0, column=1, sticky="w")
         self.lp_user = tk.Entry(inner, bg=PANEL2, fg=FG, bd=0, width=14,
-                                insertbackground=FG, font=("Segoe UI", 10))
+                                insertbackground=FG, font=ui(10))
         self.lp_user.grid(row=1, column=1, padx=(0, 12), ipady=4)
         self.lp_user.insert(0, "demo")
 
         tk.Label(inner, text="Password", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).grid(row=0, column=2, sticky="w")
+                 font=ui(9)).grid(row=0, column=2, sticky="w")
         self.lp_pass = tk.Entry(inner, bg=PANEL2, fg=FG, bd=0, width=14,
-                                insertbackground=FG, font=("Segoe UI", 10),
+                                insertbackground=FG, font=ui(10),
                                 show="*")
         self.lp_pass.grid(row=1, column=2, padx=(0, 12), ipady=4)
         self.lp_pass.insert(0, "demo")
@@ -1264,9 +1415,9 @@ class AokiHub(tk.Tk):
             row=1, column=3, padx=(0, 8))
 
         tk.Label(inner, text="Say", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).grid(row=0, column=4, sticky="w")
+                 font=ui(9)).grid(row=0, column=4, sticky="w")
         self.lp_say = tk.Entry(inner, bg=PANEL2, fg=FG, bd=0, width=26,
-                               insertbackground=FG, font=("Segoe UI", 10))
+                               insertbackground=FG, font=ui(10))
         self.lp_say.grid(row=1, column=4, padx=(0, 8), ipady=4)
         self.lp_say.insert(0, "hello")
         self._btn(inner, "Send", self._lp_say_send).grid(row=1, column=5,
@@ -1276,7 +1427,7 @@ class AokiHub(tk.Tk):
         self._btn(inner, "Who", self._lp_who).grid(row=1, column=7)
 
         self.lp_log = tk.Text(f, bg=PANEL, fg=FG, bd=0,
-                              font=("Consolas", 9), wrap="none",
+                              font=mono(9), wrap="none",
                               highlightbackground=BORDER, highlightthickness=1,
                               state="disabled")
         self.lp_log.pack(fill="both", expand=True)
@@ -1399,9 +1550,9 @@ class AokiHub(tk.Tk):
 
     def _page_workers(self, f):
         tk.Label(f, text="Workers", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+                 font=ui(22, "bold")).pack(anchor="w")
         tk.Label(f, text="Local Lua job hosts — own sandbox, own thread, no network",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
                                                               pady=(2, 14))
 
         bar = tk.Frame(f, bg=BG)
@@ -1409,7 +1560,7 @@ class AokiHub(tk.Tk):
         self._btn(bar, "Add worker", self._add_worker).pack(side="left", padx=(0, 6))
         self._btn(bar, "Remove", self._remove_worker).pack(side="left", padx=6)
         tk.Label(bar, text="Script", bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(side="left", padx=(16, 4))
+                 font=ui(9)).pack(side="left", padx=(16, 4))
         self.w_script_combo = ttk.Combobox(bar, state="readonly", width=24)
         self.w_script_combo.pack(side="left", padx=4)
         self._btn(bar, "Start", self._start_worker, accent=True).pack(side="left", padx=6)
@@ -1428,9 +1579,9 @@ class AokiHub(tk.Tk):
         self.worker_tree.bind("<<TreeviewSelect>>", lambda e: self._on_worker_select())
 
         tk.Label(f, text="Log (selected worker)", bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(anchor="w", pady=(10, 2))
+                 font=ui(9)).pack(anchor="w", pady=(10, 2))
         self.worker_log = tk.Text(f, height=10, bg=PANEL, fg=FG, bd=0,
-                                  insertbackground=FG, font=("Consolas", 9),
+                                  insertbackground=FG, font=mono(9),
                                   highlightbackground=BORDER, highlightthickness=1)
         self.worker_log.pack(fill="both", expand=True)
         self.worker_log.configure(state="disabled")
@@ -1529,13 +1680,13 @@ class AokiHub(tk.Tk):
     # ---------------------------- scripts -----------------------------------
     def _page_scripts(self, f):
         tk.Label(f, text="Scripts", bg=BG, fg=FG,
-                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+                 font=ui(22, "bold")).pack(anchor="w")
         tk.Label(f, text="Lua files in the scripts folder — sandboxed, local only",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
                                                               pady=(2, 4))
         tk.Label(f, text="Available globals: print, log, sleep, now, after, every, "
                          "stopTimer, file.read/write, worker.*", bg=BG, fg="#5f5f6a",
-                 font=("Segoe UI", 8)).pack(anchor="w", pady=(0, 12))
+                 font=ui(8)).pack(anchor="w", pady=(0, 12))
 
         body = tk.Frame(f, bg=BG)
         body.pack(fill="both", expand=True)
@@ -1559,13 +1710,13 @@ class AokiHub(tk.Tk):
         self._btn(rbar, "Save", self._script_save, accent=True).pack(side="left", padx=(0, 6))
         self._btn(rbar, "Reload", self._script_open).pack(side="left", padx=6)
         tk.Label(rbar, text="Run on", bg=BG, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(side="left", padx=(16, 4))
+                 font=ui(9)).pack(side="left", padx=(16, 4))
         self.run_worker_combo = ttk.Combobox(rbar, state="readonly", width=18)
         self.run_worker_combo.pack(side="left", padx=4)
         self._btn(rbar, "Run", self._script_run).pack(side="left", padx=6)
 
         self.script_editor = tk.Text(right, bg=PANEL, fg=FG, bd=0,
-                                     insertbackground=FG, font=("Consolas", 10),
+                                     insertbackground=FG, font=mono(10),
                                      wrap="none", highlightbackground=BORDER,
                                      highlightthickness=1)
         self.script_editor.pack(fill="both", expand=True)
@@ -1704,7 +1855,7 @@ class AokiHub(tk.Tk):
         hover = ACCENT2 if accent else BORDER
         b = tk.Button(parent, text=text, command=cmd, bg=bg, fg=fg, bd=0,
                       activebackground=hover, activeforeground="#ffffff",
-                      font=("Segoe UI Semibold", 10), padx=14, pady=6,
+                      font=ui(10, "bold"), padx=14, pady=6,
                       cursor="hand2")
         return b
 
