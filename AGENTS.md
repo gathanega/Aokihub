@@ -9,9 +9,9 @@
 
 **aokihub** is an original, **offline**, local-only desktop utility (Python +
 Tkinter). It is a safe, benign replacement for risky third-party tooling: a
-catalog browser, an item database viewer, a task planner, a local grid
-simulation, sandboxed Lua scripting, a protocol playground, and a
-loopback-only **Login Lab** mock login surface.
+loopback-only mock bot panel, a local grid sandbox, a task planner, sandboxed Lua
+scripting, an item database viewer, and a loopback-only **Login Lab** mock login
+surface.
 
 It is branded as **aokimarket · aokihub studio** in a single **pure-black,
 white-text** theme with a **horizontal top tab bar** and Plus Jakarta Sans +
@@ -39,7 +39,7 @@ network.
 
 ```
 aokihub/
-  app.py          # main Tkinter app: pages, theme, layout, planner, catalog
+  app.py          # main Tkinter app: pages, theme, chrome, layout, planner, sim
   login_gui.py    # Login Lab GUI (separate launcher: python login_gui.py)
   login_core.py   # Login Lab client state machine + token persistence
   accounts.py     # SQLite account store, hashing (argon2→PBKDF2), tokens, lockout
@@ -49,11 +49,10 @@ aokihub/
   sim.py          # local grid arena + A* pathfinding
   mock_proto.py   # loopback mock protocol (framing, dispatch, session)
   fuzz.py         # malformed-frame fuzzer for the mock server
-  proto_docs.py   # protocol primer text (documentation only)
   items_dat.py    # read-only items.dat decoder
   assets/         # logo.svg + logo.png (aokimarket mark)
   scripts/        # sample Lua scripts (incl. Login Lab examples)
-  pack.json, items.dat, build_exe.ps1, run_aokihub.bat
+  items.dat, build_exe.ps1, run_aokihub.bat
 tests/            # pytest: sandbox, mock_proto, fuzz, auth (49 tests)
 docs/             # REA, triage report, screenshots
 detection/        # YARA rules; examples/ # detectors; tools/ # quarantine helper
@@ -76,39 +75,52 @@ detection/        # YARA rules; examples/ # detectors; tools/ # quarantine helpe
 - Fonts via `ui(size, weight)` / `mono(size)` helpers (fallback Segoe UI /
   Consolas if Plus Jakarta Sans / JetBrains Mono are absent).
 - Navigation is a **horizontal top tab bar** built in `_build_layout`: a brand
-  (logo + wordmark) then one tab per page. Each `nav_buttons[name]` is
-  `(button, underline, cell)`; `_show_page` fills the active cell + white
-  underline. Tabs live in a Canvas (`_tab_canvas`) with fixed-size cells
-  (`pack_propagate(False)`) so the underline is never clipped at high DPI, and
-  `_reveal_tab` scrolls the active tab into view. The wheel scrolls them
-  sideways.
-- The window is **borderless** (`overrideredirect(True)`) with custom chrome in
-  `_build_layout`: a 36px title bar (logo, centred title, minimise / maximise /
-  logout / close) plus a bottom-right resize grip. Handlers: `_start_move` /
-  `_on_move`, `_toggle_max` (`_maxed` + `_restore_geo`), `_start_resize` /
-  `_on_resize`, `_minimize` (drops override so the taskbar can restore;
-  `_on_map` re-applies it), `_lock` (logout: cancel `_tick_id` / `_poll_id`,
-  stop the mock server, destroy pages, show the license gate). The title bar is
-  `pack_propagate(False)` so packed children cannot grow it.
+  (logo + wordmark) then one tab per page. Tab order (requested): **Main**
+  (`localproto`), **World** (`simulation`), Planner, Workers, Scripts, Items,
+  Fuzzer, **Settings** (`settings`). Each
+  `nav_buttons[name]` is `(button, underline, cell)`; `_show_page` fills the
+  active cell + white underline. Tabs live in a Canvas (`_tab_canvas`) with
+  fixed-size cells (`pack_propagate(False)`) so the underline is never clipped at
+  high DPI, and `_reveal_tab` scrolls the active tab into view. The wheel
+  scrolls them sideways.
+- The window is **borderless** (`overrideredirect(True)`) with custom chrome from
+  `_build_chrome(buttons=...)`: a 36px title bar (logo, centred title, window
+  controls) plus a bottom-right resize grip. The app uses minimise / maximise /
+  logout / close; the login gate uses **minimise / close only**. Handlers:
+  `_start_move` / `_on_move`, `_toggle_max` (`_maxed` + `_restore_geo`),
+  `_start_resize` / `_on_resize`, `_minimize` (drops override so the taskbar can
+  restore; `_on_map` re-applies it while `_chrome_active`), `_lock` (logout:
+  cancel `_tick_id` / `_poll_id`, stop the mock server, destroy pages, show the
+  login gate). The title bar is `pack_propagate(False)` so packed children cannot
+  grow it.
 - Widgets created by page builders outlive `_lock` only until the gate returns;
   after pages are destroyed, use the `_alive(name)` guard (as
   `_refresh_script_choices` / `_refresh_worker_choices` do) before touching
   cached widget attributes.
-- **Startup is gated by a license screen** (`_show_license_gate`): it shows the
-  safety disclaimer (`LICENSE_DISCLAIMER`) + the MIT text (`LICENSE_TEXT`), with
-  **I Agree — Continue** (`_accept_license`) or **Quit**. The app body
-  (`_build_layout`, pages, timers) is only built after acceptance.
+- **Startup is gated by a login window** (`_show_login_gate`): custom black chrome
+  (minimise / close) with **Login** and **Register** tabs, the local account form,
+  the safety disclaimer (`LICENSE_DISCLAIMER`) and the MIT text (`LICENSE_TEXT`).
+  Registration requires the license checkbox and creates a row in the local
+  `aokihub_accounts.db`. The app body (`_build_layout`, pages, timers) is only
+  built after a successful login/register (`_enter_app`). `_accept_license` is
+  kept as a script-friendly shortcut for screenshot/test harnesses.
 - Pages are `grid`ded into `self.body`, which sets `grid_rowconfigure(0, 1)` /
   `grid_columnconfigure(0, 1)` — **keep these weights**, or the widest page
   forces the body past the window and clips the right edge.
 - There is **no Dashboard** (removed by request); the default page is
-  `catalog`. Do not reintroduce a stat/last-session dashboard.
-- Primer pages (`_page_protocol` / `_page_detection`) are tabbed: each tab is
-  `(button, stripe, row)`; the active one shows a white `ACCENT` stripe.
-- **Local Protocol** (`_page_localproto`) is a loopback-only mock *bot panel*:
-  a `Bot simulation` bar (latency slider `lp_latency` + `lp_lag` jitter toggle,
-  applied by `_lp_sim_delay` before each `_lp_do_*` call) over a multi-client
-  table + live console. Still only ever talks to `MockServer` on `127.0.0.1`.
+  `localproto` (tab "Main"). Do not reintroduce a stat/last-session dashboard.
+- The **Catalog, Protocol, Detection and Notes** tabs were also removed by
+  request; do not re-add them. `proto_docs.py` and `pack.json` are gone with
+  them. The `detection/` YARA folder remains as reference tooling, not a page.
+- **Settings** (`_page_settings`) replaces the old About page: it stores a local
+  `nickname` in `state["nickname"]` (max 24 chars, saved on Save/Enter) shown as
+  a chip in the title bar via `_refresh_user_label`, followed by the
+  offline-only statement.
+- **Local Protocol** (`_page_localproto`, tab "Main") is a loopback-only mock
+  *bot panel*: a `Bot simulation` bar (latency slider `lp_latency` + `lp_lag`
+  jitter toggle, applied by `_lp_sim_delay` before each `_lp_do_*` call) over a
+  multi-client table + live console. Still only ever talks to `MockServer` on
+  `127.0.0.1`.
 
 ## 6. Login Lab (P0 — must stay loopback-only)
 - States: `DISCONNECTED → CONNECTED → AUTHENTICATING → LOGGED_IN → IN_WORLD`.
@@ -129,13 +141,17 @@ detection/        # YARA rules; examples/ # detectors; tools/ # quarantine helpe
 - Runaway loops are interrupted by a Lua count hook reading a `deque[0]` flag.
 
 ## 8. Model / data
-- Persisted locally: `aokihub_state.json` (tasks, notes, theme, last paths),
-  `aokihub_notes.txt`, Login Lab SQLite DB. No server, no telemetry.
+- Persisted locally: `aokihub_state.json` (tasks, nickname, last items path,
+  theme), `aokihub_accounts.db` (in-app login/register accounts) and the Login
+  Lab SQLite DB. No server, no telemetry.
+- App and Login Lab each hash passwords locally (argon2id, PBKDF2 fallback);
+  no real credentials are ever requested.
 
 ## 9. Checklist before a PR
 - [ ] `python -m pytest tests -q` → 49 passed
 - [ ] every touched `aokihub/*.py` byte-compiles
 - [ ] no new external host / no real protocol
 - [ ] sandbox still exposes no `__globals__` / `__self__`
-- [ ] theme switch keeps sidebar text legible in both modes
+- [ ] tab order still Main · World · Planner · Workers · Scripts · Items ·
+      Fuzzer · Settings; no re-added deleted pages
 - [ ] new Lua example scripts documented in README

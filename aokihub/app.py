@@ -8,9 +8,8 @@ This is an ORIGINAL, benign application. It:
     bound to 127.0.0.1, used to teach framing/dispatch locally)
   * does NOT collect or store credentials
 
-It exists as a safe replacement for the risky "Lucifer" tooling: a catalog
-browser, a local task planner with countdowns, a countdown timer, notes, and a
-local protocol playground.
+It exists as a safe replacement for the risky "Lucifer" tooling: a local mock
+bot panel, a local grid sandbox, a task planner, and sandboxed Lua scripting.
 """
 
 import json
@@ -24,7 +23,6 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 import items_dat
 import fuzz as proto_fuzz
 import mock_proto
-import proto_docs
 from lua_engine import HAVE_LUA, LUA_IMPL
 from sim import Simulation
 from workers import WorkerManager
@@ -38,7 +36,7 @@ else:
 
 
 def _data_dir():
-    """Writable location for state/notes (works next to the exe or in %LOCALAPPDATA%)."""
+    """Writable location for local state (works next to the exe or in %LOCALAPPDATA%)."""
     if getattr(sys, "frozen", False):
         base = os.path.join(os.environ.get("LOCALAPPDATA", APP_DIR), "aokihub")
     else:
@@ -52,7 +50,6 @@ def _data_dir():
 
 DATA_DIR = _data_dir()
 STATE_FILE = os.path.join(DATA_DIR, "aokihub_state.json")
-NOTES_FILE = os.path.join(DATA_DIR, "aokihub_notes.txt")
 
 # ------------------------------- theme -------------------------------------
 # Single, dark-only palette: pure-black background with white text.
@@ -176,12 +173,6 @@ _install_theme_hooks()
 
 TASK_TYPES = ["Farm", "Plant", "Splice", "Rotation", "Harvest", "Other"]
 
-CATALOG_CANDIDATES = [
-    os.path.join(BUNDLE_DIR, "pack.json"),
-    os.path.join(APP_DIR, "pack.json"),
-    os.path.join(DATA_DIR, "pack.json"),
-]
-
 ITEMS_CANDIDATES = [
     os.path.join(BUNDLE_DIR, "items.dat"),
     os.path.join(APP_DIR, "items.dat"),
@@ -190,11 +181,11 @@ ITEMS_CANDIDATES = [
 
 RARITY_NAMES = {0: "Common", 1: "Uncommon", 2: "Rare", 3: "Legendary"}
 
-# Shown on the startup license gate, before the app is revealed.
+# Shown on the startup login/register window, before the app is revealed.
 LICENSE_DISCLAIMER = (
-    "aokihub is an original, offline, local-only learning tool. It does NOT\n"
-    "connect to any external host, does NOT control or automate any game, and\n"
-    "does NOT handle real credentials. The only network socket is a mock\n"
+    "aokihub is an original, offline, local-only learning tool. It does NOT "
+    "connect to any external host, does NOT control or automate any game, and "
+    "does NOT handle real credentials. The only network socket is a mock "
     "server bound to 127.0.0.1."
 )
 
@@ -271,8 +262,6 @@ class AokiHub(tk.Tk):
         self.configure(bg=BG)
 
         self.state = self._load_state()
-        self.packs = []
-        self.catalog_path = self.state.get("last_catalog", "")
 
         self.items_path = self.state.get("last_items", "")
         self.items = []
@@ -293,84 +282,247 @@ class AokiHub(tk.Tk):
         self.planner_running = False
 
         self._setup_style()
-        # The license gate is shown first; accepting it builds the real UI.
-        self._show_license_gate()
+        # Login first: sign in or register (license terms live on this screen).
+        self._show_login_gate()
 
-    # --------------------------- license gate -------------------------------
-    def _show_license_gate(self):
-        """Render the startup license screen. `_accept_license()` opens the app."""
-        self.license_frame = tk.Frame(self, bg=BG)
-        self.license_frame.pack(fill="both", expand=True)
+    # ----------------------------- login gate -------------------------------
+    def _show_login_gate(self):
+        """Startup sign-in screen: login / register + the license, custom chrome."""
+        self.overrideredirect(True)
+        self.grid_rowconfigure(1, weight=1)
+        self.grid_rowconfigure(2, weight=0)
+        self.grid_columnconfigure(0, weight=1)
+        self._maxed = False
+        self._restore_geo = self.geometry()
 
-        wrap = tk.Frame(self.license_frame, bg=BG)
-        wrap.pack(fill="both", expand=True, padx=40, pady=32)
+        self._build_chrome(("min", "close"))
 
-        head = tk.Frame(wrap, bg=BG)
+        self.login_frame = tk.Frame(self, bg=BG)
+        self.login_frame.grid(row=1, column=0, sticky="nsew")
+        root = tk.Frame(self.login_frame, bg=BG)
+        root.pack(fill="both", expand=True, padx=32, pady=22)
+        root.grid_columnconfigure(0, weight=1)
+        root.grid_columnconfigure(1, weight=0, minsize=440)
+        root.grid_rowconfigure(0, weight=1)
+
+        # ---- left: brand, safety notice, MIT license ----------------------
+        left = tk.Frame(root, bg=BG)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 26))
+
+        head = tk.Frame(left, bg=BG)
         head.pack(fill="x")
-        img = self._load_logo(40)
+        img = self._load_logo(44)
         if img is not None:
-            self._license_logo = img  # keep a reference alive
+            self._login_logo = img
             tile = tk.Frame(head, bg=LOGO_TILE)
             tile.pack(side="left")
-            tk.Label(tile, image=img, bg=LOGO_TILE, bd=0).pack(padx=11, pady=11)
+            tk.Label(tile, image=img, bg=LOGO_TILE, bd=0).pack(padx=10, pady=10)
         title = tk.Frame(head, bg=BG)
-        title.pack(side="left", padx=(14, 0))
-        tk.Label(title, text="aokimarket · aokihub", bg=BG, fg=FG,
-                 font=ui(20, "bold")).pack(anchor="w")
-        tk.Label(title, text="License & Terms", bg=BG, fg=MUTED,
+        title.pack(side="left", padx=(12, 0))
+        tk.Label(title, text="aokimarket", bg=BG, fg=FG,
+                 font=ui(18, "bold")).pack(anchor="w")
+        tk.Label(title, text="aokihub studio", bg=BG, fg=MUTED,
                  font=ui(10)).pack(anchor="w")
 
-        # Disclaimer callout.
-        note = card(wrap)
-        note.pack(fill="x", pady=(18, 12))
-        tk.Label(note, text="Safety & usage disclaimer", bg=PANEL, fg=BRAND,
-                 font=ui(11, "bold")).pack(anchor="w", padx=16, pady=(12, 4))
-        tk.Label(note, text=LICENSE_DISCLAIMER, bg=PANEL, fg=MUTED, justify="left",
-                 font=ui(10)).pack(anchor="w", padx=16, pady=(0, 14))
+        tk.Label(left, text="Local-only desktop toolkit — no network,\n"
+                            "no game automation, no real credentials.",
+                 bg=BG, fg=MUTED, justify="left",
+                 font=ui(10)).pack(anchor="w", pady=(10, 12))
 
-        # Scrollable MIT license body.
-        box = card(wrap)
-        box.pack(fill="both", expand=True)
+        note = card(left)
+        note.pack(fill="x")
+        tk.Label(note, text="Safety & usage", bg=PANEL, fg=FG,
+                 font=ui(11, "bold")).pack(anchor="w", padx=14, pady=(10, 2))
+        tk.Label(note, text=LICENSE_DISCLAIMER, bg=PANEL, fg=MUTED,
+                 justify="left", font=ui(9),
+                 wraplength=480).pack(anchor="w", padx=14, pady=(0, 10))
+
+        box = card(left)
+        box.pack(fill="both", expand=True, pady=(12, 0))
         tk.Label(box, text="MIT License", bg=PANEL, fg=FG,
-                 font=ui(12, "bold")).pack(anchor="w", padx=16, pady=(12, 4))
+                 font=ui(11, "bold")).pack(anchor="w", padx=14, pady=(10, 2))
         body = tk.Frame(box, bg=PANEL)
-        body.pack(fill="both", expand=True, padx=8, pady=(0, 12))
+        body.pack(fill="both", expand=True, padx=8, pady=(0, 10))
         sb = ttk.Scrollbar(body, orient="vertical")
         sb.pack(side="right", fill="y")
-        txt = tk.Text(body, bg=PANEL2, fg=FG, bd=0, wrap="word", height=12,
-                      font=mono(9), padx=12, pady=10, relief="flat",
-                      insertbackground=FG, yscrollcommand=sb.set)
+        txt = tk.Text(body, bg=PANEL2, fg=FG, bd=0, wrap="word",
+                      font=mono(8), padx=10, pady=8, relief="flat",
+                      insertbackground=FG, yscrollcommand=sb.set, height=4)
         txt.insert("1.0", LICENSE_TEXT)
         txt.configure(state="disabled")
         txt.pack(side="left", fill="both", expand=True)
         sb.configure(command=txt.yview)
 
-        # Actions.
-        actions = tk.Frame(wrap, bg=BG)
-        actions.pack(fill="x", pady=(16, 0))
-        self._btn(actions, "I Agree — Continue", self._accept_license,
-                  accent=True).pack(side="right")
-        self._btn(actions, "Quit", self.destroy).pack(side="right", padx=(0, 8))
-        tk.Label(actions,
-                 text="aokihub is provided under the MIT License. By continuing you accept its terms.",
-                 bg=BG, fg=MUTED, font=ui(9)).pack(side="left")
+        # ---- right: sign-in card ------------------------------------------
+        right = tk.Frame(root, bg=BG, width=440)
+        right.grid(row=0, column=1, sticky="ns")
+        right.grid_propagate(False)
 
-    def _accept_license(self):
-        """Dismiss the gate and start the app."""
-        try:
-            self.license_frame.destroy()
-        except Exception:
-            pass
-        self._widget_roles = [r for r in _widget_roles
-                              if r[0] is not self.license_frame]
+        pane = card(right)
+        pane.pack(fill="both", expand=True)
+        inner = tk.Frame(pane, bg=PANEL)
+        inner.pack(fill="both", expand=True, padx=22, pady=10)
+
+        tk.Label(inner, text="Welcome back", bg=PANEL, fg=FG,
+                 font=ui(16, "bold")).pack(anchor="w")
+        self.auth_sub = tk.Label(inner, text="Sign in to your local account",
+                                 bg=PANEL, fg=MUTED, font=ui(9))
+        self.auth_sub.pack(anchor="w", pady=(2, 8))
+
+        seg = tk.Frame(inner, bg=PANEL)
+        seg.pack(fill="x", pady=(0, 10))
+        self.auth_tabs = {}
+        for key, label in (("login", "Login"), ("register", "Register")):
+            b = tk.Button(seg, text=label, bd=0, bg=PANEL2, fg=MUTED,
+                          activebackground=BORDER, activeforeground=FG,
+                          font=ui(10, "bold"), padx=10, pady=7,
+                          cursor="hand2", highlightthickness=0,
+                          command=lambda k=key: self._auth_tab(k))
+            b.pack(side="left", fill="x", expand=True, padx=(0, 2))
+            self.auth_tabs[key] = b
+
+        self.auth_body = tk.Frame(inner, bg=PANEL)
+        self.auth_body.pack(fill="x")
+
+        # login form
+        self.auth_login = tk.Frame(self.auth_body, bg=PANEL)
+        self._auth_field(self.auth_login, "Username")
+        self.login_user = self._auth_entry(self.auth_login)
+        self._auth_field(self.auth_login, "Password", pady=(6, 4))
+        self.login_pass = self._auth_entry(self.auth_login, show="*")
+        self.login_pass.bind("<Return>", lambda e: self._do_login())
+
+        # register form
+        self.auth_reg = tk.Frame(self.auth_body, bg=PANEL)
+        self._auth_field(self.auth_reg, "Username")
+        self.reg_user = self._auth_entry(self.auth_reg)
+        self._auth_field(self.auth_reg, "Password (min 8)", pady=(6, 4))
+        self.reg_pass = self._auth_entry(self.auth_reg, show="*")
+        self._auth_field(self.auth_reg, "Confirm password", pady=(6, 4))
+        self.reg_pass2 = self._auth_entry(self.auth_reg, show="*")
+        self.lic_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(self.auth_reg,
+                       text="I accept the MIT License and safety terms",
+                       variable=self.lic_var, bg=PANEL, fg=MUTED,
+                       activebackground=PANEL, activeforeground=FG,
+                       selectcolor=PANEL2, font=ui(9), highlightthickness=0,
+                       bd=0, anchor="w",
+                       cursor="hand2").pack(fill="x", pady=(8, 0))
+        self.reg_pass2.bind("<Return>", lambda e: self._do_register())
+
+        self.auth_status = tk.Label(inner, text="", bg=PANEL, fg=MUTED,
+                                    font=ui(9), justify="left",
+                                    wraplength=360)
+        self.auth_status.pack(fill="x", pady=(6, 0))
+
+        tk.Label(inner, text="MIT License · using aokihub means accepting the terms",
+                 bg=PANEL, fg=MUTED, font=ui(8)).pack(anchor="w", pady=(4, 0))
+
+        self.auth_btn = self._btn(inner, "Login", self._auth_submit,
+                                  accent=True)
+        self.auth_btn.pack(fill="x", pady=(10, 0))
+
+        self._auth_tab("login")
+
+    def _auth_field(self, parent, text, pady=(0, 4)):
+        tk.Label(parent, text=text, bg=PANEL, fg=MUTED,
+                 font=ui(8)).pack(anchor="w", pady=pady)
+
+    def _auth_entry(self, parent, show=None):
+        e = tk.Entry(parent, bg=PANEL2, fg=FG, insertbackground=FG, bd=0,
+                     highlightbackground=BORDER, highlightthickness=1,
+                     font=ui(10), show=show or "")
+        e.pack(fill="x", ipady=5)
+        return e
+
+    def _auth_tab(self, key):
+        self._auth_mode = key
+        for k, b in self.auth_tabs.items():
+            b.configure(bg=ACCENT if k == key else PANEL2,
+                        fg=BG if k == key else MUTED)
+        self.auth_login.pack_forget()
+        self.auth_reg.pack_forget()
+        self.auth_status.configure(text="")
+        if key == "login":
+            self.auth_login.pack(fill="x")
+            self.auth_sub.configure(text="Sign in to your local account")
+            self.auth_btn.configure(text="Login", command=self._do_login)
+        else:
+            self.auth_reg.pack(fill="x")
+            self.auth_sub.configure(text="Create a local account")
+            self.auth_btn.configure(text="Create account",
+                                    command=self._do_register)
+
+    def _auth_submit(self):
+        if self._auth_mode == "register":
+            self._do_register()
+        else:
+            self._do_login()
+
+    def _auth_error(self, msg):
+        self.auth_status.configure(text=msg, fg=FG)
+
+    def _auth_store(self):
+        if getattr(self, "_accounts", None) is None:
+            import accounts as acc
+            os.makedirs(DATA_DIR, exist_ok=True)
+            self._accounts = acc.AccountStore(
+                os.path.join(DATA_DIR, "aokihub_accounts.db"))
+        return self._accounts
+
+    def _do_login(self):
+        import accounts as acc
+        user = self.login_user.get().strip()
+        pw = self.login_pass.get()
+        if not user or not pw:
+            return self._auth_error("Enter your username and password.")
+        code, payload = self._auth_store().login(user, pw)
+        if code == acc.E_OK:
+            self._enter_app(payload["username"])
+        else:
+            self._auth_error(acc.ERROR_NAMES.get(code, str(payload)))
+
+    def _do_register(self):
+        import accounts as acc
+        user = self.reg_user.get().strip()
+        pw = self.reg_pass.get()
+        pw2 = self.reg_pass2.get()
+        if not self.lic_var.get():
+            return self._auth_error("Accept the MIT License to create an account.")
+        if pw != pw2:
+            return self._auth_error("Passwords do not match.")
+        store = self._auth_store()
+        code, detail = store.register(user, pw)
+        if code != acc.E_OK:
+            return self._auth_error(str(detail))
+        code, payload = store.login(user, pw)
+        if code == acc.E_OK:
+            self._enter_app(payload["username"])
+        else:
+            self._auth_error(acc.ERROR_NAMES.get(code, str(payload)))
+
+    def _enter_app(self, username):
+        """Signed in: save the nickname and build the main UI."""
+        if username:
+            self.state["nickname"] = username
+            self._save_state()
+        for w in list(self.winfo_children()):
+            w.destroy()
+        self.pages = {}
+        self.nav_buttons = {}
+        self.login_frame = None
+        self.grid_rowconfigure(1, weight=0)
+        self.grid_rowconfigure(2, weight=1)
         self._build_layout()
-        self._load_notes()
-        self._autodiscover_catalog()
         self._autodiscover_items()
-        self._show_page("catalog")
+        self._show_page("localproto")
         self._tick_id = self.after(1000, self._tick)
         self._poll_id = self.after(500, self._poll_workers)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _accept_license(self):
+        """Kept for scripts: enter the app as the stored nickname."""
+        self._enter_app(self.state.get("nickname", ""))
 
     def _on_close(self):
         """Persist local state, then close."""
@@ -412,45 +564,12 @@ class AokiHub(tk.Tk):
         self.overrideredirect(True)      # borderless, custom black chrome
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(2, weight=1)
-        self._current_page = "catalog"
+        self._current_page = "localproto"
         self._maxed = False
         self._restore_geo = self.geometry()
 
         # ---- custom title bar: logo, centered title, window controls ------
-        titlebar = tk.Frame(self, bg=PANEL2, height=36)
-        titlebar.grid(row=0, column=0, sticky="ew")
-        # Children are pack-managed, so freeze the frame's own height (a
-        # grid_propagate call would not stop pack from growing it).
-        titlebar.pack_propagate(False)
-        self._titlebar = titlebar
-
-        self.logo_img = self._load_logo(20)
-        if self.logo_img is not None:
-            tk.Label(titlebar, image=self.logo_img, bg=LOGO_TILE,
-                     bd=0).pack(side="left", padx=(8, 7), pady=5)
-        tk.Label(titlebar, text="aokihub", bg=PANEL2, fg=FG,
-                 font=ui(10, "bold")).pack(side="left")
-        center = tk.Label(titlebar, text="aokimarket · aokihub", bg=PANEL2,
-                          fg=MUTED, font=ui(9))
-        center.place(relx=0.5, rely=0.5, anchor="center")
-
-        def ctrl(text, cmd, color=MUTED):
-            b = tk.Button(titlebar, text=text, command=cmd, bd=0, bg=PANEL2,
-                          fg=color, activebackground=BORDER,
-                          activeforeground=FG, font=ui(10), padx=10, pady=0,
-                          cursor="hand2", highlightthickness=0, takefocus=0)
-            b.pack(side="right", fill="y")
-            return b
-        ctrl("✕", self._on_close, BAD)      # close
-        ctrl("⏻", self._lock)               # logout / re-lock
-        ctrl("▢", self._toggle_max)         # maximize / restore
-        ctrl("—", self._minimize)           # minimize
-
-        for w in (titlebar, center):
-            w.bind("<ButtonPress-1>", self._start_move)
-            w.bind("<B1-Motion>", self._on_move)
-            w.bind("<Double-Button-1>", lambda e: self._toggle_max())
-        self.bind("<Map>", self._on_map)
+        self._build_chrome()
 
         # ---- horizontal tab strip (scrollable at any width) ----------------
         tabbar = tk.Frame(self, bg=BG)
@@ -470,12 +589,10 @@ class AokiHub(tk.Tk):
             return "break"
 
         self.nav_buttons = {}
-        NAV = [("catalog", "Catalog"), ("items", "Items"),
-               ("planner", "Planner"), ("simulation", "Simulation"),
-               ("protocol", "Protocol"), ("localproto", "Local Proto"),
-               ("fuzzer", "Fuzzer"), ("detection", "Detection"),
-               ("workers", "Workers"), ("scripts", "Scripts"),
-               ("notes", "Notes"), ("about", "About")]
+        NAV = [("localproto", "Main"), ("simulation", "World"),
+               ("planner", "Planner"), ("workers", "Workers"),
+               ("scripts", "Scripts"), ("items", "Items"),
+               ("fuzzer", "Fuzzer"), ("settings", "Settings")]
         cell_h = 0
         for name, label in NAV:
             cell = tk.Frame(tabs, bg=BG)
@@ -514,18 +631,14 @@ class AokiHub(tk.Tk):
         self.body.grid_columnconfigure(0, weight=1)
 
         self.pages = {}
-        for name, builder in [("catalog", self._page_catalog),
-                              ("items", self._page_items),
-                              ("planner", self._page_planner),
+        for name, builder in [("localproto", self._page_localproto),
                               ("simulation", self._page_simulation),
-                              ("protocol", self._page_protocol),
-                              ("localproto", self._page_localproto),
-                              ("fuzzer", self._page_fuzzer),
-                              ("detection", self._page_detection),
+                              ("planner", self._page_planner),
                               ("workers", self._page_workers),
                               ("scripts", self._page_scripts),
-                              ("notes", self._page_notes),
-                              ("about", self._page_about)]:
+                              ("items", self._page_items),
+                              ("fuzzer", self._page_fuzzer),
+                              ("settings", self._page_settings)]:
             f = tk.Frame(self.body, bg=BG)
             f.grid(row=0, column=0, sticky="nsew")
             self.pages[name] = f
@@ -539,6 +652,57 @@ class AokiHub(tk.Tk):
         grip.bind("<B1-Motion>", self._on_resize)
 
     # ---- custom window chrome (borderless) -------------------------------
+    def _build_chrome(self, buttons=("min", "max", "lock", "close")):
+        """Build the black title bar. Used by both the login gate and the app."""
+        self.overrideredirect(True)      # borderless, custom black chrome
+        self._chrome_active = True
+
+        titlebar = tk.Frame(self, bg=PANEL2, height=36)
+        titlebar.grid(row=0, column=0, sticky="ew")
+        # Children are pack-managed, so freeze the frame's own height (a
+        # grid_propagate call would not stop pack from growing it).
+        titlebar.pack_propagate(False)
+        self._titlebar = titlebar
+
+        self.logo_img = self._load_logo(20)
+        if self.logo_img is not None:
+            tk.Label(titlebar, image=self.logo_img, bg=LOGO_TILE,
+                     bd=0).pack(side="left", padx=(8, 7), pady=5)
+        tk.Label(titlebar, text="aokihub", bg=PANEL2, fg=FG,
+                 font=ui(10, "bold")).pack(side="left")
+        self._user_label = tk.Label(titlebar, text="", bg=PANEL2, fg=MUTED,
+                                    font=ui(9))
+        self._user_label.pack(side="left", padx=(8, 0))
+        self._refresh_user_label()
+        center = tk.Label(titlebar, text="aokimarket · aokihub", bg=PANEL2,
+                          fg=MUTED, font=ui(9))
+        center.place(relx=0.5, rely=0.5, anchor="center")
+
+        def ctrl(text, cmd, color=MUTED):
+            b = tk.Button(titlebar, text=text, command=cmd, bd=0, bg=PANEL2,
+                          fg=color, activebackground=BORDER,
+                          activeforeground=FG, font=ui(10), padx=10, pady=0,
+                          cursor="hand2", highlightthickness=0, takefocus=0)
+            b.pack(side="right", fill="y")
+            return b
+
+        specs = {
+            "min": ("—", self._minimize, MUTED),
+            "max": ("▢", self._toggle_max, MUTED),
+            "lock": ("⏻", self._lock, MUTED),
+            "close": ("✕", self._on_close, BAD),
+        }
+        for key in reversed(tuple(buttons)):   # packed right-to-left
+            text, cmd, color = specs[key]
+            ctrl(text, cmd, color)
+
+        for w in (titlebar, center):
+            w.bind("<ButtonPress-1>", self._start_move)
+            w.bind("<B1-Motion>", self._on_move)
+            w.bind("<Double-Button-1>", lambda e: self._toggle_max())
+        self.bind("<Map>", self._on_map)
+        return titlebar
+
     def _start_move(self, event):
         self._drag_off = (event.x_root - self.winfo_x(),
                           event.y_root - self.winfo_y())
@@ -574,7 +738,7 @@ class AokiHub(tk.Tk):
         # <Map> also fires for every child widget; only react to the window.
         if event is not None and event.widget is not self:
             return
-        if getattr(self, "pages", None):   # chrome only exists after the gate
+        if getattr(self, "_chrome_active", False):
             try:
                 if not self.overrideredirect():
                     self.after(30, lambda: self.overrideredirect(True))
@@ -596,7 +760,7 @@ class AokiHub(tk.Tk):
             pass
 
     def _lock(self):
-        """Logout / re-lock: stop timers + server and show the license gate."""
+        """Logout / re-lock: stop timers + server and return to the login gate."""
         for attr in ("_tick_id", "_poll_id"):
             try:
                 self.after_cancel(getattr(self, attr))
@@ -615,8 +779,8 @@ class AokiHub(tk.Tk):
             w.destroy()
         self.pages = {}
         self.nav_buttons = {}
-        self.overrideredirect(False)
-        self._show_license_gate()
+        self._chrome_active = False
+        self._show_login_gate()
 
     def _load_logo(self, size):
         """Load the aokimarket mark as a Tk image, or None if unavailable."""
@@ -670,7 +834,7 @@ class AokiHub(tk.Tk):
 
     # --------------------------- helpers ------------------------------------
     def _load_state(self):
-        default = {"tasks": [], "last_catalog": "", "last_items": "", "notes": "",
+        default = {"tasks": [], "last_items": "", "nickname": "",
                    "theme": "dark", "last_session": {}}
         try:
             with open(STATE_FILE, "r", encoding="utf-8") as fh:
@@ -687,100 +851,6 @@ class AokiHub(tk.Tk):
                 json.dump(self.state, fh, indent=2)
         except Exception as exc:
             print("state save failed:", exc)
-
-    def _load_notes(self):
-        if os.path.exists(NOTES_FILE):
-            try:
-                with open(NOTES_FILE, "r", encoding="utf-8") as fh:
-                    self.state["notes"] = fh.read()
-            except Exception:
-                pass
-
-    def _autodiscover_catalog(self):
-        if self.catalog_path and os.path.exists(self.catalog_path):
-            self._load_catalog(self.catalog_path)
-            return
-        for cand in CATALOG_CANDIDATES:
-            if os.path.exists(cand):
-                self._load_catalog(cand)
-                return
-
-    def _load_catalog(self, path):
-        try:
-            with open(path, "r", encoding="utf-8") as fh:
-                raw = json.load(fh)
-        except Exception as exc:
-            messagebox.showerror("aokihub", "Could not read config:\n%s" % exc)
-            return
-        packs = []
-        if isinstance(raw, dict):
-            for name, val in raw.items():
-                if isinstance(val, dict) and ("items" in val or "id" in val):
-                    packs.append({
-                        "name": name,
-                        "id": val.get("id", ""),
-                        "items": ", ".join(str(x) for x in val.get("items", [])),
-                        "price": val.get("price", ""),
-                    })
-        packs.sort(key=lambda p: str(p["name"]).lower())
-        self.packs = packs
-        self.catalog_path = path
-        self.state["last_catalog"] = path
-        self._save_state()
-        if hasattr(self, "catalog_tree"):
-            self._refresh_catalog()
-
-    # ---------------------------- catalog -----------------------------------
-    def _page_catalog(self, f):
-        tk.Label(f, text="Catalog", bg=BG, fg=FG,
-                 font=ui(22, "bold")).pack(anchor="w")
-        tk.Label(f, text="Read-only view of a local pack.json config",
-                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
-                                                              pady=(2, 14))
-
-        bar = tk.Frame(f, bg=BG)
-        bar.pack(fill="x", pady=(0, 10))
-        self.catalog_entry = tk.Entry(bar, bg=PANEL2, fg=FG, bd=0,
-                                      insertbackground=FG, font=ui(10))
-        self.catalog_entry.pack(side="left", fill="x", expand=True, ipady=7, padx=(0, 8))
-        if self.catalog_path:
-            self.catalog_entry.insert(0, self.catalog_path)
-        self._btn(bar, "Browse", self._browse_catalog).pack(side="left", padx=4)
-        self._btn(bar, "Load", self._reload_catalog, accent=True).pack(side="left", padx=4)
-
-        wrap = tk.Frame(f, bg=BG)
-        wrap.pack(fill="both", expand=True)
-        cols = ("name", "id", "items", "price")
-        self.catalog_tree = ttk.Treeview(wrap, columns=cols, show="headings")
-        for c, t, w in [("name", "Pack", 340), ("id", "ID", 200),
-                        ("items", "Item IDs", 260), ("price", "Price", 110)]:
-            self.catalog_tree.heading(c, text=t)
-            self.catalog_tree.column(c, width=w, anchor="w")
-        vs = ttk.Scrollbar(wrap, orient="vertical", command=self.catalog_tree.yview)
-        self.catalog_tree.configure(yscrollcommand=vs.set)
-        self.catalog_tree.pack(side="left", fill="both", expand=True)
-        vs.pack(side="right", fill="y")
-        self._refresh_catalog()
-
-    def _refresh_catalog(self):
-        for i in self.catalog_tree.get_children():
-            self.catalog_tree.delete(i)
-        for p in self.packs:
-            self.catalog_tree.insert("", "end",
-                                     values=(p["name"], p["id"], p["items"], p["price"]))
-
-    def _browse_catalog(self):
-        p = filedialog.askopenfilename(title="Select pack.json",
-                                       filetypes=[("JSON", "*.json"), ("All", "*.*")])
-        if p:
-            self.catalog_entry.delete(0, "end")
-            self.catalog_entry.insert(0, p)
-            self._load_catalog(p)
-
-    def _reload_catalog(self):
-        p = self.catalog_entry.get().strip()
-        if p:
-            self._load_catalog(p)
 
     # ----------------------------- items ------------------------------------
     def scaling(self):
@@ -1098,67 +1168,73 @@ class AokiHub(tk.Tk):
         self.log.see("end")
         self.log.configure(state="disabled")
 
-    # ----------------------------- notes ------------------------------------
-    def _page_notes(self, f):
-        tk.Label(f, text="Notes", bg=BG, fg=FG,
+    # ---------------------------- settings ----------------------------------
+    def _page_settings(self, f):
+        tk.Label(f, text="Settings", bg=BG, fg=FG,
                  font=ui(22, "bold")).pack(anchor="w")
-        tk.Label(f, text="Saved locally to aokihub_notes.txt",
-                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
-                                                              pady=(2, 14))
-        bar = tk.Frame(f, bg=BG)
-        bar.pack(fill="x", pady=(0, 8))
-        self._btn(bar, "Save", self._save_notes, accent=True).pack(side="left", padx=(0, 6))
-        self._btn(bar, "Reload", self._load_notes_into).pack(side="left", padx=6)
-        self._btn(bar, "Clear", self._clear_notes).pack(side="left", padx=6)
+        tk.Label(f, text="Local profile and app information", bg=BG, fg=MUTED,
+                 font=ui(10)).pack(anchor="w", pady=(2, 14))
 
-        self.notes = tk.Text(f, bg=PANEL, fg=FG, bd=0, insertbackground=FG,
-                             font=mono(10), wrap="word",
-                             highlightbackground=BORDER, highlightthickness=1)
-        self.notes.pack(fill="both", expand=True)
-        self.notes.insert("1.0", self.state.get("notes", ""))
+        prof = card(f)
+        prof.pack(fill="x")
+        tk.Label(prof, text="Nickname", bg=PANEL, fg=FG,
+                 font=ui(12, "bold")).pack(anchor="w", padx=18, pady=(16, 2))
+        tk.Label(prof, text="Shown in the title bar. Stored only in "
+                            "aokihub_state.json on this machine.",
+                 bg=PANEL, fg=MUTED, font=ui(9)).pack(anchor="w", padx=18)
+        row = tk.Frame(prof, bg=PANEL)
+        row.pack(fill="x", padx=18, pady=(10, 16))
+        self.set_nick = tk.Entry(row, bg=PANEL2, fg=FG, insertbackground=FG,
+                                 bd=0, highlightbackground=BORDER,
+                                 highlightthickness=1, font=ui(10), width=26)
+        self.set_nick.pack(side="left", ipady=5)
+        self.set_nick.insert(0, self.state.get("nickname", ""))
+        self.set_nick.bind("<Return>", lambda e: self._save_nickname())
+        self._btn(row, "Save", self._save_nickname,
+                  accent=True).pack(side="left", padx=(8, 10))
+        self.nick_status = tk.Label(row, text="", bg=PANEL, fg=MUTED,
+                                    font=ui(9))
+        self.nick_status.pack(side="left")
 
-    def _load_notes_into(self):
-        self._load_notes()
-        self.notes.delete("1.0", "end")
-        self.notes.insert("1.0", self.state.get("notes", ""))
-
-    def _save_notes(self):
-        data = self.notes.get("1.0", "end-1c")
-        self.state["notes"] = data
-        try:
-            with open(NOTES_FILE, "w", encoding="utf-8") as fh:
-                fh.write(data)
-            self._save_state()
-            messagebox.showinfo("aokihub", "Notes saved.")
-        except Exception as exc:
-            messagebox.showerror("aokihub", "Could not save: %s" % exc)
-
-    def _clear_notes(self):
-        if messagebox.askyesno("aokihub", "Clear the notes pad?"):
-            self.notes.delete("1.0", "end")
-
-    # ----------------------------- about ------------------------------------
-    def _page_about(self, f):
-        tk.Label(f, text="About aokihub", bg=BG, fg=FG,
-                 font=ui(22, "bold")).pack(anchor="w")
         c = card(f)
         c.pack(fill="x", pady=(14, 0))
+        tk.Label(c, text="About aokihub", bg=PANEL, fg=FG,
+                 font=ui(12, "bold")).pack(anchor="w", padx=18, pady=(16, 2))
         text = (
-            "aokihub is an original, benign, offline utility.\n\n"
-            "It is NOT the 'Lucifer' bot and shares no code with it.\n"
-            "It does not control or automate any game, does not use the network,\n"
-            "and does not touch credentials.\n\n"
+            "aokihub is an original, benign, offline utility.\n"
+            "It is not affiliated with, or a rebuild of, any third-party bot\n"
+            "tool. No game automation, no networking, no real credentials.\n\n"
             "Everything stays on this machine:\n"
-            "  • aokihub_state.json  — planner tasks\n"
-            "  • aokihub_notes.txt   — your notes\n\n"
-            "Use it as a safe alternative for planning and reminders."
+            "  • aokihub_state.json — tasks, nickname"
         )
         tk.Label(c, text=text, bg=PANEL, fg=MUTED, justify="left",
-                 font=ui(10)).pack(anchor="w", padx=18, pady=18)
+                 font=ui(10)).pack(anchor="w", padx=18, pady=(8, 16))
+
+    def _save_nickname(self):
+        nick = self.set_nick.get().strip()[:24]
+        self.state["nickname"] = nick
+        self.set_nick.delete(0, "end")
+        self.set_nick.insert(0, nick)
+        self._save_state()
+        self._refresh_user_label()
+        try:
+            self.nick_status.configure(
+                text="Saved for this device" if nick else "Nickname cleared")
+        except Exception:
+            pass
+
+    def _refresh_user_label(self):
+        nick = (self.state.get("nickname") or "").strip()
+        lbl = getattr(self, "_user_label", None)
+        try:
+            if lbl is not None:
+                lbl.configure(text=("·  " + nick) if nick else "")
+        except Exception:
+            pass
 
     # --------------------------- simulation ---------------------------------
     def _page_simulation(self, f):
-        tk.Label(f, text="Simulation", bg=BG, fg=FG,
+        tk.Label(f, text="World", bg=BG, fg=FG,
                  font=ui(22, "bold")).pack(anchor="w")
         tk.Label(f, text="A local grid arena for the Lua sandbox — no game, no network",
                  bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
@@ -1309,75 +1385,6 @@ class AokiHub(tk.Tk):
         self.selected_worker = self._selected_worker_name()
         self._render_worker_log()
 
-    # --------------------------- protocol primer ----------------------------
-    def _page_protocol(self, f):
-        tk.Label(f, text="Protocol primer", bg=BG, fg=FG,
-                 font=ui(22, "bold")).pack(anchor="w")
-        tk.Label(f, text="How game clients are layered — documentation only, "
-                         "no client to any game",
-                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
-                                                              pady=(2, 12))
-
-        body = tk.Frame(f, bg=BG)
-        body.pack(fill="both", expand=True)
-
-        left = tk.Frame(body, bg=BG)
-        left.pack(side="left", fill="y", padx=(0, 12))
-        self.proto_tabs = {}
-        sections = ([(title.split(". ", 1)[1], title, text)
-                     for title, text in proto_docs.LAYERS]
-                    + [("Limits", "What a client is not", proto_docs.WHY_NOT_REAL),
-                       ("Try it", "Try it locally", proto_docs.AUTH_DEMO),
-                       ("Defence", "The defensive view",
-                        proto_docs.DEFENSIVE_NOTES)])
-        for key, label, _text in sections:
-            row = tk.Frame(left, bg=SIDEBAR)
-            row.pack(fill="x", pady=1)
-            stripe = tk.Frame(row, bg=SIDEBAR, width=3)
-            stripe.pack(side="left", fill="y")
-            b = tk.Button(row, text="  " + label, anchor="w", bd=0,
-                          bg=SIDEBAR, fg=MUTED, activebackground=PANEL2,
-                          activeforeground=FG, font=ui(10),
-                          padx=10, pady=8, cursor="hand2",
-                          command=lambda k=key: self._proto_show(k))
-            b.pack(side="left", fill="x", expand=True)
-            self.proto_tabs[key] = (b, stripe, row)
-
-        right = tk.Frame(body, bg=BG)
-        right.pack(side="left", fill="both", expand=True)
-        self.proto_title = tk.Label(right, text="", bg=BG, fg=ACCENT,
-                                    font=ui(14, "bold"), anchor="w")
-        self.proto_title.pack(anchor="w", pady=(0, 8))
-        wrap = tk.Frame(right, bg=BG)
-        wrap.pack(fill="both", expand=True)
-        self.proto_text = tk.Text(wrap, bg=PANEL, fg=FG, bd=0,
-                                  font=mono(10), wrap="word",
-                                  highlightbackground=BORDER,
-                                  highlightthickness=1, padx=14, pady=12)
-        vs = ttk.Scrollbar(wrap, orient="vertical", command=self.proto_text.yview)
-        self.proto_text.configure(yscrollcommand=vs.set, state="disabled")
-        self.proto_text.pack(side="left", fill="both", expand=True)
-        vs.pack(side="right", fill="y")
-
-        self._proto_sections = sections
-        self._proto_show(sections[0][0])
-
-    def _proto_show(self, key):
-        for k, (b, stripe, row) in self.proto_tabs.items():
-            active = k == key
-            b.configure(bg=PANEL if active else SIDEBAR,
-                        fg=FG if active else MUTED)
-            row.configure(bg=PANEL if active else SIDEBAR)
-            stripe.configure(bg=ACCENT if active else SIDEBAR)
-        for k, label, text in self._proto_sections:
-            if k == key:
-                self.proto_title.configure(text=label)
-                self.proto_text.configure(state="normal")
-                self.proto_text.delete("1.0", "end")
-                self.proto_text.insert("1.0", text.strip())
-                self.proto_text.configure(state="disabled")
-                return
-
     # ------------------------------- fuzzer ---------------------------------
     def _page_fuzzer(self, f):
         tk.Label(f, text="Fuzzer", bg=BG, fg=FG,
@@ -1473,81 +1480,9 @@ class AokiHub(tk.Tk):
                                                        "yes" if alive else "NO"),
             fg=OK if ok else BAD)
 
-    # ------------------------------ detection -------------------------------
-    def _page_detection(self, f):
-        tk.Label(f, text="Detection", bg=BG, fg=FG,
-                 font=ui(22, "bold")).pack(anchor="w")
-        tk.Label(f, text="How third-party clients are actually identified — "
-                         "the defensive counterpart",
-                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
-                                                              pady=(2, 12))
-
-        body = tk.Frame(f, bg=BG)
-        body.pack(fill="both", expand=True)
-
-        left = tk.Frame(body, bg=BG)
-        left.pack(side="left", fill="y", padx=(0, 12))
-        self.detect_tabs = {}
-        sections = ([("Intro", "Detection vs blocking", proto_docs.DETECTION_INTRO)]
-                    + [(title, title, text)
-                       for title, text in proto_docs.DETECTION_SIGNALS]
-                    + [("Playbook", "An honest playbook",
-                        proto_docs.DETECTION_PLAYBOOK),
-                       ("Ethics", "Where the line sits",
-                        proto_docs.DETECTION_ETHICS)])
-        for key, label, _text in sections:
-            row = tk.Frame(left, bg=SIDEBAR)
-            row.pack(fill="x", pady=1)
-            stripe = tk.Frame(row, bg=SIDEBAR, width=3)
-            stripe.pack(side="left", fill="y")
-            b = tk.Button(row, text="  " + label, anchor="w", bd=0,
-                          bg=SIDEBAR, fg=MUTED, activebackground=PANEL2,
-                          activeforeground=FG, font=ui(10),
-                          padx=10, pady=8, cursor="hand2",
-                          command=lambda k=key: self._detect_show(k))
-            b.pack(side="left", fill="x", expand=True)
-            self.detect_tabs[key] = (b, stripe, row)
-
-        right = tk.Frame(body, bg=BG)
-        right.pack(side="left", fill="both", expand=True)
-        self.detect_title = tk.Label(right, text="", bg=BG, fg=ACCENT,
-                                     font=ui(14, "bold"),
-                                     anchor="w")
-        self.detect_title.pack(anchor="w", pady=(0, 8))
-        wrap = tk.Frame(right, bg=BG)
-        wrap.pack(fill="both", expand=True)
-        self.detect_text = tk.Text(wrap, bg=PANEL, fg=FG, bd=0,
-                                   font=mono(10), wrap="word",
-                                   highlightbackground=BORDER,
-                                   highlightthickness=1, padx=14, pady=12)
-        vs = ttk.Scrollbar(wrap, orient="vertical",
-                           command=self.detect_text.yview)
-        self.detect_text.configure(yscrollcommand=vs.set, state="disabled")
-        self.detect_text.pack(side="left", fill="both", expand=True)
-        vs.pack(side="right", fill="y")
-
-        self._detect_sections = sections
-        self._detect_show(sections[0][0])
-
-    def _detect_show(self, key):
-        for k, (b, stripe, row) in self.detect_tabs.items():
-            active = k == key
-            b.configure(bg=PANEL if active else SIDEBAR,
-                        fg=FG if active else MUTED)
-            row.configure(bg=PANEL if active else SIDEBAR)
-            stripe.configure(bg=ACCENT if active else SIDEBAR)
-        for k, label, text in self._detect_sections:
-            if k == key:
-                self.detect_title.configure(text=label)
-                self.detect_text.configure(state="normal")
-                self.detect_text.delete("1.0", "end")
-                self.detect_text.insert("1.0", text.strip())
-                self.detect_text.configure(state="disabled")
-                return
-
     # --------------------------- local protocol -----------------------------
     def _page_localproto(self, f):
-        tk.Label(f, text="Local Protocol", bg=BG, fg=FG,
+        tk.Label(f, text="Main", bg=BG, fg=FG,
                  font=ui(22, "bold")).pack(anchor="w")
         tk.Label(f, text="Loopback-only mock server + multi-client bot panel — "
                          "binds 127.0.0.1, never Growtopia",

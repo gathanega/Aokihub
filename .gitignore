@@ -1,6 +1,6 @@
 # --- aokihub runtime state ---
 aokihub/aokihub_state.json
-aokihub/aokihub_notes.txt
+aokihub/aokihub_accounts.db
 aokihub/scripts/out/
 
 # --- Python ---

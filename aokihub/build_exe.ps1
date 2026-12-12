@@ -3,8 +3,8 @@
     Builds a standalone Windows executable for aokihub using PyInstaller.
 
 .DESCRIPTION
-    Produces dist\aokihub.exe (one file, no console window) with the sample
-    pack.json and items.dat bundled in. Requires Python 3.10+ and PyInstaller.
+    Produces dist\aokihub.exe (one file, no console window) with items.dat and
+    the assets bundled in. Requires Python 3.10+ and PyInstaller.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
@@ -23,7 +23,6 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host '[aokihub] building aokihub.exe ...' -ForegroundColor Cyan
 python -m PyInstaller --noconfirm --clean --onefile --windowed `
     --name aokihub `
-    --add-data "pack.json;." `
     --add-data "items.dat;." `
     --add-data "assets;assets" `
     --collect-all lupa `

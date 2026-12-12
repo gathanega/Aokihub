@@ -17,10 +17,12 @@
   is a separate handshake that consumes it — keep them decoupled.
 - **Navigation**: add a page by appending to the `NAV` list in `_build_layout`
   and to the page-builder list; the horizontal tab bar + `_show_page` handle the
-  rest. Tabs size themselves, so new labels are fine.
-- **Window chrome**: reuse `_start_move` / `_on_resize` / `_toggle_max` /
-  `_minimize` / `_lock`. Do not add a second title bar or call
-  `overrideredirect(False)` outside `_minimize` and `_lock`.
+  rest. Tabs size themselves, so new labels are fine. Current tabs: Main, World,
+  Planner, Workers, Scripts, Items, Fuzzer, Settings.
+- **Window chrome**: reuse `_build_chrome(buttons=...)` / `_start_move` /
+  `_on_resize` / `_toggle_max` / `_minimize` / `_lock`. The login gate passes
+  `("min", "close")`; the app uses the default full set. Do not add a second
+  title bar or call `overrideredirect(False)` outside `_minimize` and `_lock`.
 - **Bot panel**: add client actions as `_lp_do_*` methods (they run through
   `_lp_sim_delay` for the latency/lag model). Never point a client at a host.
 
@@ -51,9 +53,15 @@
 - Do not block the UI thread with `time.sleep`, `socket`, or Lua.
 - Do not leave a Lua worker parked after a one-shot script — set `one_shot`.
 - Do not re-add the Timers page or the Dashboard (both removed on request).
+- Do not re-add the Catalog, Protocol, Detection or Notes tabs (removed on
+  request). `proto_docs.py` / `pack.json` went with them; `detection/` is
+  reference tooling only.
 - Do not re-add a light theme or theme toggle; the app is black-only.
-- Do not bypass or auto-dismiss the startup license gate; keep the disclaimer +
-  MIT text visible before the app.
+- Do not rename the **Main** / **World** tabs or move **Settings** off the end —
+  they were reordered by request. Nicknames stay local (`state["nickname"]`).
+- Do not bypass the startup login gate or auto-fill credentials; keep the safety
+  notice + MIT text on the same screen and require the license checkbox on
+  register. Accounts stay in the local `aokihub_accounts.db`.
 - Do not add a network path to the bot panel — "latency/lag" is a local sleep,
   not a real link; it must not change what bytes go over the loopback socket.
 - Do not commit build artifacts (`dist/`, `build/`, `*.spec`,

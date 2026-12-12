@@ -18,7 +18,7 @@ Nothing was decompiled, no network was used, and no game was involved.
 
 | File | LOC-ish | Role |
 |---|---|---|
-| `aokihub/app.py` | ~1,250 | Tkinter desktop UI, page router, state/notes persistence, items/catalog loaders |
+| `aokihub/app.py` | ~1,350 | Tkinter desktop UI, login gate, page router, state persistence, items loader |
 | `aokihub/lua_engine.py` | 330 | `Sandbox`: one Lua 5.5 state per worker; injects allowed globals; blocks the rest |
 | `aokihub/workers.py` | 151 | `Worker` (thread + stop event + log queue) and `WorkerManager` |
 | `aokihub/sim.py` | 144 | Toy 24×14 grid `Arena`, `Robot`, A* on octile grid, event bus |
@@ -43,9 +43,9 @@ There is **no** `urllib`, `requests`, `http`, `asyncio`, `ssl`, `subprocess`,
 ### 1.2 Entry points
 
 ✅ **PROVEN**
-1. **GUI process** — `app.py:__main__` → `AokiHub(tk.Tk)` → `_build_layout()`
-   registers all pages; initial page is `catalog` (`_build_layout` →
-   `_show_page`).
+1. **GUI process** — `app.py:__main__` → `AokiHub(tk.Tk)` → `_show_login_gate()`;
+   a successful login/register calls `_enter_app()` → `_build_layout()`, which
+   registers all pages; the initial page is `localproto` (`Main`).
 2. **Launcher** — `run_aokihub.bat:5–15` prefers `pythonw app.py`, then
    `python app.py`; prints install hint if neither exists.
 3. **Frozen exe** — `app.py:27–32` switches `APP_DIR` to `sys.executable`'s
@@ -62,8 +62,8 @@ There is **no** `urllib`, `requests`, `http`, `asyncio`, `ssl`, `subprocess`,
 
 | Path | Written by | Format |
 |---|---|---|
-| `aokihub_state.json` | `_save_state` (`app.py:235`) | JSON: `tasks`, `last_catalog`, `last_items`, `notes` |
-| `aokihub_notes.txt` | `_load_notes` / notes page | plain UTF-8 |
+| `aokihub_state.json` | `_save_state` | JSON: `tasks`, `nickname`, `last_items`, `theme` |
+| `aokihub_accounts.db` | `_auth_store` (login gate) | SQLite: local accounts + hashed passwords |
 | `<APP_DIR>/scripts/*.lua` | Scripts page | source text |
 | `<APP_DIR>/items.dat` | user/Browse | binary, read-only |
 
@@ -119,7 +119,7 @@ surface inside a packed binary — that remains **UNPROVEN** and unanalysed.)
 | `items.dat` header | version `1..27`, count `1..500000` | ✅ PROVEN (`items_dat.py` `parse()`) |
 | `items.dat` records | string length clamped ≤ 65535; stop at EOF | ✅ PROVEN |
 | `items.dat` record order | stop at first `id != index` | ✅ PROVEN |
-| `pack.json` | only `isinstance(dict)`; fields passed to `str()` | ⚠️ weak; no schema, no size cap |
+| `items.dat` | version/count caps + record walk | ✅ PROVEN (`items_dat.py`) |
 | Lua `file.*` paths | `_resolve()` abspath + `startswith` prefix | ✅ PROVEN — **but see F-1** |
 | Lua numbers | `int()`/`float()` casts at API boundary | ✅ PROVEN |
 | Script name (New) | must end `.lua`; existence check | ✅ PROVEN (`app.py:1178–1183`) |
@@ -233,7 +233,7 @@ returns *blocked* for `__self__`, `__class__`, `__globals__`, `__code__`,
 ### Still open
 - **P-8 (memory)**: no cap on Lua allocation. An instruction-budget hook could
   approximate it; a real cap needs a separate process per worker.
-- **P-3 (pack.json schema)**: still unvalidated.
+- **P-3 (items.dat schema)**: records are length-clamped and stop at EOF.
 - **U-1**: the silent `APP_DIR` fallback is unchanged.
 
 ---
@@ -248,7 +248,7 @@ returns *blocked* for `__self__`, `__class__`, `__globals__`, `__code__`,
 | **P1** | Run each worker in its **own process** instead of a thread | real memory/CPU cap; thread kill is not possible in Python |
 | **P2** | Cap Lua allocation (instruction budget or RSS watchdog) | P-8 |
 | **P2** | Keep probing the sandbox after every API addition | P-10 was introduced by *my* fix |
-| **P3** | JSON schema + size cap for `pack.json` | §2.2 |
+| **P3** | Keep `items.dat` decoding read-only and bounded | §2.2 |
 | **P3** | Surface the "fell back to APP_DIR" condition | U-1 |
 | **P4** | Keep the three-layer split (UI → job manager → sandbox) and the A* | design observation |
 
