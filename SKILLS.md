@@ -15,8 +15,12 @@
   machine.
 - **Protocol**: reuse `mock_proto` framing/`Reader`/length cap. `auth_proto`
   is a separate handshake that consumes it — keep them decoupled.
-- **Dashboard**: reuse `card()`, `_note_activity()`, `_refresh_dashboard()`; do
-  not spawn a second layout system — the page is one scrollable Canvas.
+- **Navigation**: add a page by appending to the `NAV` list in `_build_layout`
+  and to the page-builder list; the horizontal tab bar + `_show_page` handle the
+  rest. Tabs size themselves, so new labels are fine.
+- **Window chrome**: reuse `_start_move` / `_on_resize` / `_toggle_max` /
+  `_minimize` / `_lock`. Do not add a second title bar or call
+  `overrideredirect(False)` outside `_minimize` and `_lock`.
 - **Bot panel**: add client actions as `_lp_do_*` methods (they run through
   `_lp_sim_delay` for the latency/lag model). Never point a client at a host.
 
@@ -24,8 +28,8 @@
 - Python 3.10+, stdlib-only for the app (plus `lupa`, `argon2-cffi`).
 - Keep functions small; comment **why**, not what.
 - Tk callbacks: guard `hasattr(self, "widget")` before touching optional widgets.
-- Colors: never hardcode a hex equal to a palette value (breaks theme remap).
-  Fixed chrome (sidebar text) lives in `SIDEBAR_*` constants.
+- Colors: never hardcode a hex equal to a palette value — use the globals.
+  The palette is a single pure-black/white theme; there is no light mode.
 - Errors: return `(ok: bool, message: str)` from core/commands; surface mapped
   codes in the UI status bar.
 
@@ -46,9 +50,10 @@
 - Do not store passwords; store hashed digests + tokens.
 - Do not block the UI thread with `time.sleep`, `socket`, or Lua.
 - Do not leave a Lua worker parked after a one-shot script — set `one_shot`.
-- Do not re-add the Timers page (removed on request).
+- Do not re-add the Timers page or the Dashboard (both removed on request).
+- Do not re-add a light theme or theme toggle; the app is black-only.
 - Do not bypass or auto-dismiss the startup license gate; keep the disclaimer +
-  MIT text visible before the Dashboard.
+  MIT text visible before the app.
 - Do not add a network path to the bot panel — "latency/lag" is a local sleep,
   not a real link; it must not change what bytes go over the loopback socket.
 - Do not commit build artifacts (`dist/`, `build/`, `*.spec`,

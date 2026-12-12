@@ -9,12 +9,13 @@ a loopback-only **mock bot panel**, and a loopback-only **Login Lab**.
 > an external host, never controls or automates any game, and never handles
 > real credentials. The only sockets are mock servers bound to `127.0.0.1`.
 
-![aokihub — Dashboard](docs/screenshots/01-dashboard.png)
+![aokihub — Catalog](docs/screenshots/01-catalog.png)
 
-Branded with the **aokimarket** logo and following the
-[planmd.id](https://github.com/gathanega/planmd.id) design system: teal + coral
-palette, Plus Jakarta Sans + JetBrains Mono, and **light/dark themes** with a
-header toggle.
+Branded with the **aokimarket** logo in a **pure-black, white-text** theme, with
+navigation as a **horizontal top tab bar**. Type is Plus Jakarta Sans (UI) and
+JetBrains Mono (code). It is a single dark theme — there is no light mode. (The
+tab-bar *layout* is inspired by dark tooling UIs; this app is original and is
+**not** a rebuild of, or affiliated with, any third-party bot tool.)
 
 ---
 
@@ -26,17 +27,11 @@ with **I Agree — Continue** or **Quit**.
 
 ![License gate](docs/screenshots/00-license.png)
 
-### Dashboard
-Three live stat cards (packs, planner tasks, mock clients), a Quick start guide,
-a **Jump to** grid, and a **Last session** panel that remembers the previous run
-(end time, duration, counts) plus a live "This session" activity log — all
-stored locally.
+### Catalog (default page)
+Read-only browser for a local `pack.json`. The top tab bar switches pages, with
+the active tab filled and underlined.
 
-![Dashboard](docs/screenshots/01-dashboard.png)
-
-The Last session / activity panel:
-
-![Dashboard — last session](docs/screenshots/01c-dashboard-lastsession.png)
+![Catalog](docs/screenshots/01-catalog.png)
 
 ### Local Protocol — mock bot panel
 A loopback-only mock server plus a **multi-client panel**: add clients, connect
@@ -46,44 +41,39 @@ console and server stats. A **Bot simulation** bar adds a latency slider
 delays local calls, it never changes what bytes are sent and never touches a
 real game. It talks only to `127.0.0.1`.
 
-![Local Protocol](docs/screenshots/07-local-protocol.png)
+![Local Protocol](docs/screenshots/06-local-protocol.png)
 
 ### Protocol primer
 Tabbed, documentation-only walkthrough of how game clients are layered. The
-selected section shows a teal accent stripe.
+selected section shows a white accent stripe.
 
-![Protocol primer](docs/screenshots/06-protocol.png)
+![Protocol primer](docs/screenshots/05-protocol.png)
 
 ### Detection
 The defensive counterpart: how third-party clients are identified, with an
 honest playbook and where the line sits.
 
-![Detection](docs/screenshots/09-detection.png)
+![Detection](docs/screenshots/08-detection.png)
 
 ### Items
 Searchable, read-only browser for an `items.dat` file.
 
-![Items](docs/screenshots/03-items.png)
+![Items](docs/screenshots/02-items.png)
 
 ### Login Lab
 A loopback-only mock login surface driven by the same core the Lua scripts use.
 
-![Login Lab](docs/screenshots/14-login.png)
-
-### Dashboard — light theme
-The whole UI follows planmd.id's light tokens with one click.
-
-![Dashboard light](docs/screenshots/01b-dashboard-light.png)
+![Login Lab](docs/screenshots/13-login.png)
 
 <details>
 <summary>More screenshots</summary>
 
 | | |
 |---|---|
-| **Catalog**<br>![Catalog](docs/screenshots/02-catalog.png) | **Planner**<br>![Planner](docs/screenshots/04-planner.png) |
-| **Simulation**<br>![Simulation](docs/screenshots/05-simulation.png) | **Fuzzer**<br>![Fuzzer](docs/screenshots/08-fuzzer.png) |
-| **Workers**<br>![Workers](docs/screenshots/10-workers.png) | **Scripts**<br>![Scripts](docs/screenshots/11-scripts.png) |
-| **Notes**<br>![Notes](docs/screenshots/12-notes.png) | **About**<br>![About](docs/screenshots/13-about.png) |
+| **Planner**<br>![Planner](docs/screenshots/03-planner.png) | **Simulation**<br>![Simulation](docs/screenshots/04-simulation.png) |
+| **Fuzzer**<br>![Fuzzer](docs/screenshots/07-fuzzer.png) | **Workers**<br>![Workers](docs/screenshots/09-workers.png) |
+| **Scripts**<br>![Scripts](docs/screenshots/10-scripts.png) | **Notes**<br>![Notes](docs/screenshots/11-notes.png) |
+| **About**<br>![About](docs/screenshots/12-about.png) | |
 
 </details>
 
@@ -157,9 +147,9 @@ python -m pytest tests -q     # 49 tests: sandbox + protocol + fuzzer + auth
 
 - **License gate** — shown first on every launch: the safety disclaimer and the
   full MIT License, with **I Agree — Continue** or **Quit**.
-- **Dashboard** — stat cards, Quick start, Jump-to grid, and a **Last session**
-  panel (previous run + live activity log, stored locally).
-- **Catalog** — read-only browser for a local `pack.json`.
+- **Top tab bar** — pages are switched from a horizontal tab strip; the active
+  tab is filled and underlined.
+- **Catalog** — read-only browser for a local `pack.json` (the default page).
 - **Items** — searchable, read-only browser for an `items.dat` file.
 - **Planner** — Farm / Plant / Splice / Rotation tasks with local countdowns.
 - **Simulation** — a local grid arena; robots move, path-find, place/punch tiles.
@@ -176,11 +166,19 @@ python -m pytest tests -q     # 49 tests: sandbox + protocol + fuzzer + auth
 - **About** — credits and local-only statement.
 
 ### Theme and branding
-The UI follows [planmd.id](https://github.com/gathanega/planmd.id)'s design
-tokens — teal (`#4fc3d4`) accents, coral (`#f2523f`) brand, Plus Jakarta Sans +
-JetBrains Mono — with a **light/dark toggle** in the header (persisted to
-`aokihub_state.json`). The sidebar shows the **aokimarket** logo on a light tile.
-See `AGENTS.md` §5 for how the theme is wired and `SKILLS.md` for the anti-slop
+A single **pure-black (`#000000`) theme with white text** (`#ffffff`); cards sit
+a hair above black (`#0d0d0d`) so they read. There is **no light theme and no
+theme toggle** — the app is always dark. Navigation is a **horizontal top tab
+bar** with the active tab filled and underlined; the strip scrolls sideways
+(mouse wheel) if the window is too narrow, and the active tab is always scrolled
+into view. Type is Plus Jakarta Sans (UI) and JetBrains Mono (code).
+
+The window uses a **custom black title bar** instead of the OS frame:
+drag it to move, double-click to maximise, and use the buttons for
+**minimise**, **maximise**, **logout** (re-locks the app and returns to the
+license screen) and **close**. A small grip in the bottom-right corner resizes
+the window. The bar shows the **aokimarket** logo on a light tile. See
+`AGENTS.md` §5 for how the theme is wired and `SKILLS.md` for the anti-slop
 rules.
 
 ### Lua sandbox

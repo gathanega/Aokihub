@@ -55,41 +55,24 @@ STATE_FILE = os.path.join(DATA_DIR, "aokihub_state.json")
 NOTES_FILE = os.path.join(DATA_DIR, "aokihub_notes.txt")
 
 # ------------------------------- theme -------------------------------------
-# Palette and type scale follow the planmd.id design system (see
-# github.com/gathanega/planmd.id -> packages/ui/src/styles/globals.css).
-# Both a light and a dark variant are defined; the app can switch live.
+# Single, dark-only palette: pure-black background with white text.
+# (The former light theme and its header toggle were removed by request.)
 THEMES = {
     "dark": {
-        "BG":      "#081a1f",   # --background
-        "SIDEBAR": "#05141a",   # --sidebar
-        "PANEL":   "#0e262c",   # --card
-        "PANEL2":  "#143038",   # --secondary / --muted
-        "BORDER":  "#1f3e47",   # --border
-        "FG":      "#e8f4f6",   # --foreground
-        "MUTED":   "#8fb0b8",   # --muted-foreground
-        "ACCENT":  "#4fc3d4",   # --primary (teal)
-        "ACCENT2": "#3aa9ba",   # hover
-        "BRAND":   "#f2523f",   # --brand (coral, planmd mark)
-        "OK":      "#4cd08a",
-        "WARN":    "#f2c14e",
-        "BAD":     "#f0868a",
-        "LOGO_TILE": "#f4f6f7",  # light tile behind the black aokimarket mark
-    },
-    "light": {
-        "BG":      "#f3f6f7",   # --background
-        "SIDEBAR": "#0b2b33",   # --sidebar (still dark: planmd keeps it teal)
-        "PANEL":   "#ffffff",   # --card
-        "PANEL2":  "#eef3f4",   # --secondary
-        "BORDER":  "#dfe7e9",   # --border
-        "FG":      "#0f2328",   # --foreground
-        "MUTED":   "#5d7178",   # --muted-foreground
-        "ACCENT":  "#0b7a8c",   # --primary
-        "ACCENT2": "#0a6b7b",   # hover
-        "BRAND":   "#f2523f",   # --brand
-        "OK":      "#0b7a3e",
-        "WARN":    "#855600",
-        "BAD":     "#b8302f",
-        "LOGO_TILE": "#f4f6f7",
+        "BG":      "#000000",   # pure black
+        "SIDEBAR": "#000000",   # black sidebar
+        "PANEL":   "#0d0d0d",   # cards, a hair above black so they read
+        "PANEL2":  "#1a1a1a",   # secondary surface / buttons
+        "BORDER":  "#2e2e2e",   # border
+        "FG":      "#ffffff",   # white text
+        "MUTED":   "#a6a6a6",   # grey secondary text
+        "ACCENT":  "#ffffff",   # white accent (selected stripe / buttons)
+        "ACCENT2": "#d0d0d0",   # accent hover
+        "BRAND":   "#ffffff",
+        "OK":      "#d9d9d9",
+        "WARN":    "#b3b3b3",
+        "BAD":     "#f2f2f2",
+        "LOGO_TILE": "#ffffff",
     },
 }
 
@@ -97,15 +80,13 @@ THEMES = {
 FONT_UI = "Plus Jakarta Sans"
 FONT_MONO = "JetBrains Mono"
 
-# Sidebar is always dark teal (as in planmd), so its text stays light in both
-# themes. These are fixed, not part of the switchable palette.
-SIDEBAR_FG = "#eef7f9"        # fixed light text; not equal to any palette FG
-SIDEBAR_MUTED = "#7fa0a8"     # fixed light-muted; not equal to any palette MUTED
-SIDEBAR_ACTIVE = "#123a43"   # subtle teal highlight (--sidebar-accent)
+# Fixed sidebar text colors (light on the black sidebar).
+SIDEBAR_FG = "#eef7f9"        # fixed light text
+SIDEBAR_MUTED = "#7fa0a8"     # fixed light-muted
+SIDEBAR_ACTIVE = "#1e1e1e"   # neutral highlight on the black sidebar
 
-# Active theme is a set of module-level names so the ~200 literal call sites
-# keep working unchanged. `apply_theme()` / `set_theme()` rebinds them and
-# `recolor_tree()` repaints widgets in place.
+# Active palette is a set of module-level names so the ~200 literal call sites
+# keep working unchanged. `set_theme()` rebinds them from THEMES.
 BG = SIDEBAR = PANEL = PANEL2 = BORDER = FG = MUTED = ""
 ACCENT = ACCENT2 = BRAND = OK = WARN = BAD = LOGO_TILE = ""
 
@@ -116,8 +97,8 @@ _COLOR_TO_KEY = {}      # current color hex -> role key
 _widget_roles = []      # [(widget, kind, role_key)] captured at build time
 
 
-def set_theme(name):
-    """Rebind the module-level palette globals to `name` ('dark' | 'light')."""
+def set_theme(name="dark"):
+    """Rebind the module-level palette globals from THEMES (dark-only)."""
     global _COLOR_TO_KEY
     pal = THEMES.get(name, THEMES["dark"])
     g = globals()
@@ -209,7 +190,7 @@ ITEMS_CANDIDATES = [
 
 RARITY_NAMES = {0: "Common", 1: "Uncommon", 2: "Rare", 3: "Legendary"}
 
-# Shown on the startup license gate, before the dashboard is revealed.
+# Shown on the startup license gate, before the app is revealed.
 LICENSE_DISCLAIMER = (
     "aokihub is an original, offline, local-only learning tool. It does NOT\n"
     "connect to any external host, does NOT control or automate any game, and\n"
@@ -311,20 +292,9 @@ class AokiHub(tk.Tk):
 
         self.planner_running = False
 
-        # Session bookkeeping for the dashboard "last session" panel (local only).
-        self._session_start = time.time()
-        self._activity = []          # recent local actions, newest last
-        self._prev_session = self.state.get("last_session", {})
-
         self._setup_style()
         # The license gate is shown first; accepting it builds the real UI.
         self._show_license_gate()
-
-    def _note_activity(self, text):
-        """Record a recent local action for the dashboard 'last session' panel."""
-        stamp = time.strftime("%H:%M:%S")
-        self._activity.append("%s  %s" % (stamp, text))
-        del self._activity[:-8]      # keep the last 8 entries
 
     # --------------------------- license gate -------------------------------
     def _show_license_gate(self):
@@ -397,21 +367,13 @@ class AokiHub(tk.Tk):
         self._load_notes()
         self._autodiscover_catalog()
         self._autodiscover_items()
-        self._show_page("dashboard")
-        self.after(1000, self._tick)
-        self.after(500, self._poll_workers)
+        self._show_page("catalog")
+        self._tick_id = self.after(1000, self._tick)
+        self._poll_id = self.after(500, self._poll_workers)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _on_close(self):
-        """Persist a snapshot of this session, then close."""
-        self.state["last_session"] = {
-            "ended_at": time.strftime("%Y-%m-%d %H:%M"),
-            "duration_s": int(time.time() - self._session_start),
-            "packs": len(self.packs),
-            "tasks": len(self.state.get("tasks", [])),
-            "theme": self._theme_name,
-            "activity": list(self._activity[-5:]),
-        }
+        """Persist local state, then close."""
         self._save_state()
         self.destroy()
 
@@ -438,111 +400,121 @@ class AokiHub(tk.Tk):
                         relief="flat", font=ui(10, "bold"))
         style.map("Treeview",
                   background=[("selected", ACCENT)],
-                  foreground=[("selected", "#ffffff")])
+                  foreground=[("selected", "#000000")])
         style.map("Treeview.Heading", background=[("active", PANEL2)])
         style.configure("TScrollbar", background=PANEL2, troughcolor=BG,
                         bordercolor=BG, arrowcolor=MUTED)
         style.configure("TSpinbox", fieldbackground=PANEL2, foreground=FG,
                         arrowcolor=FG, background=PANEL2)
 
-    def _toggle_theme(self):
-        self._theme_name = "light" if self._theme_name == "dark" else "dark"
-        set_theme(self._theme_name)
-        self.state["theme"] = self._theme_name
-        self._save_state()
-        self.configure(bg=BG)
-        recolor_tree(self)
-        self._setup_style()
-        # Re-render dynamic bits that blend colors themselves.
-        if hasattr(self, "theme_btn"):
-            self.theme_btn.configure(text=self._theme_label())
-        # The license gate may still be showing; only the app body has pages.
-        if hasattr(self, "pages") and getattr(self, "_current_page", None) in self.pages:
-            self._show_page(self._current_page)
-
-    def _theme_label(self):
-        return "☾  Dark" if self._theme_name == "light" else "☀  Light"
-
     # ----------------------------- layout -----------------------------------
     def _build_layout(self):
-        self.grid_columnconfigure(1, weight=1)
-        self.grid_rowconfigure(0, weight=1)
-        self._current_page = "dashboard"
+        self.overrideredirect(True)      # borderless, custom black chrome
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(2, weight=1)
+        self._current_page = "catalog"
+        self._maxed = False
+        self._restore_geo = self.geometry()
 
-        side = tk.Frame(self, bg=SIDEBAR, width=232)
-        side.grid(row=0, column=0, sticky="ns")
-        side.grid_propagate(False)
-        self._sidebar = side
+        # ---- custom title bar: logo, centered title, window controls ------
+        titlebar = tk.Frame(self, bg=PANEL2, height=36)
+        titlebar.grid(row=0, column=0, sticky="ew")
+        # Children are pack-managed, so freeze the frame's own height (a
+        # grid_propagate call would not stop pack from growing it).
+        titlebar.pack_propagate(False)
+        self._titlebar = titlebar
 
-        # Brand: aokimarket logo on a light tile + wordmark.
-        brand = tk.Frame(side, bg=SIDEBAR)
-        brand.pack(fill="x", padx=18, pady=(20, 16))
-        self.logo_img = self._load_logo(34)
-        tile = tk.Frame(brand, bg=LOGO_TILE, highlightbackground=LOGO_TILE,
-                        highlightthickness=0)
-        tile.pack(side="left")
+        self.logo_img = self._load_logo(20)
         if self.logo_img is not None:
-            tk.Label(tile, image=self.logo_img, bg=LOGO_TILE,
-                     bd=0).pack(padx=8, pady=8)
-        else:
-            tk.Label(tile, text="A", bg=LOGO_TILE, fg="#000000",
-                     font=ui(18, "bold")).pack(padx=12, pady=8)
-        namebox = tk.Frame(brand, bg=SIDEBAR)
-        namebox.pack(side="left", padx=(10, 0))
-        tk.Label(namebox, text="aokimarket", bg=SIDEBAR, fg=SIDEBAR_FG,
-                 font=ui(15, "bold")).pack(anchor="w")
-        tk.Label(namebox, text="aokihub studio", bg=SIDEBAR, fg=SIDEBAR_MUTED,
-                 font=ui(9)).pack(anchor="w")
+            tk.Label(titlebar, image=self.logo_img, bg=LOGO_TILE,
+                     bd=0).pack(side="left", padx=(8, 7), pady=5)
+        tk.Label(titlebar, text="aokihub", bg=PANEL2, fg=FG,
+                 font=ui(10, "bold")).pack(side="left")
+        center = tk.Label(titlebar, text="aokimarket · aokihub", bg=PANEL2,
+                          fg=MUTED, font=ui(9))
+        center.place(relx=0.5, rely=0.5, anchor="center")
+
+        def ctrl(text, cmd, color=MUTED):
+            b = tk.Button(titlebar, text=text, command=cmd, bd=0, bg=PANEL2,
+                          fg=color, activebackground=BORDER,
+                          activeforeground=FG, font=ui(10), padx=10, pady=0,
+                          cursor="hand2", highlightthickness=0, takefocus=0)
+            b.pack(side="right", fill="y")
+            return b
+        ctrl("✕", self._on_close, BAD)      # close
+        ctrl("⏻", self._lock)               # logout / re-lock
+        ctrl("▢", self._toggle_max)         # maximize / restore
+        ctrl("—", self._minimize)           # minimize
+
+        for w in (titlebar, center):
+            w.bind("<ButtonPress-1>", self._start_move)
+            w.bind("<B1-Motion>", self._on_move)
+            w.bind("<Double-Button-1>", lambda e: self._toggle_max())
+        self.bind("<Map>", self._on_map)
+
+        # ---- horizontal tab strip (scrollable at any width) ----------------
+        tabbar = tk.Frame(self, bg=BG)
+        tabbar.grid(row=1, column=0, sticky="ew")
+        tabrow = tk.Frame(tabbar, bg=BG)
+        tabrow.pack(fill="x")
+        tcan = tk.Canvas(tabrow, bg=BG, height=1, highlightthickness=0, bd=0)
+        tcan.pack(side="left", fill="x", expand=True)
+        self._tab_canvas = tcan
+        tabs = tk.Frame(tcan, bg=BG)
+        tcan.create_window((0, 0), window=tabs, anchor="nw")
+        tabs.bind("<Configure>",
+                  lambda e: tcan.configure(scrollregion=tcan.bbox("all")))
+
+        def _tabwheel(ev, c=tcan):
+            c.xview_scroll(-1 if ev.delta > 0 else 1, "units")
+            return "break"
 
         self.nav_buttons = {}
-        NAV = [("dashboard", "Dashboard"), ("catalog", "Catalog"),
-               ("items", "Items"), ("planner", "Planner"),
-               ("simulation", "Simulation"),
-               ("protocol", "Protocol"),
-               ("localproto", "Local Protocol"),
-               ("fuzzer", "Fuzzer"),
-               ("detection", "Detection"),
+        NAV = [("catalog", "Catalog"), ("items", "Items"),
+               ("planner", "Planner"), ("simulation", "Simulation"),
+               ("protocol", "Protocol"), ("localproto", "Local Proto"),
+               ("fuzzer", "Fuzzer"), ("detection", "Detection"),
                ("workers", "Workers"), ("scripts", "Scripts"),
                ("notes", "Notes"), ("about", "About")]
+        cell_h = 0
         for name, label in NAV:
-            row = tk.Frame(side, bg=SIDEBAR)
-            row.pack(fill="x", padx=10, pady=1)
-            acc = tk.Frame(row, bg=SIDEBAR, width=3)
-            acc.pack(side="left", fill="y")
-            b = tk.Button(row, text="  " + label, anchor="w", bd=0,
-                          bg=SIDEBAR, fg=SIDEBAR_MUTED, activebackground=PANEL2,
-                          activeforeground=SIDEBAR_FG, font=ui(11),
-                          padx=12, pady=8, cursor="hand2",
+            cell = tk.Frame(tabs, bg=BG)
+            cell.pack(side="left")
+            b = tk.Button(cell, text=label, bd=0, bg=BG, fg=MUTED,
+                          activebackground=PANEL2, activeforeground=FG,
+                          font=ui(8), padx=8, pady=6, cursor="hand2",
+                          highlightthickness=0,
                           command=lambda n=name: self._show_page(n))
-            b.pack(side="left", fill="x", expand=True)
-            self.nav_buttons[name] = (b, acc, row)
+            b.pack(fill="both", expand=True)
+            ind = tk.Frame(cell, bg=BG, height=2)
+            ind.pack(side="bottom", fill="x")
+            # Fix each tab to its natural size so the 2px underline is never
+            # clipped when Tk's scaling is large (e.g. 150%/200% displays).
+            need_h = b.winfo_reqheight() + 2
+            cell.configure(width=b.winfo_reqwidth(), height=need_h)
+            cell.pack_propagate(False)
+            cell_h = max(cell_h, need_h)
+            for w in (cell, b):
+                w.bind("<MouseWheel>", _tabwheel)
+            self.nav_buttons[name] = (b, ind, cell)
+        tcan.configure(height=cell_h)
+        tabs.bind("<MouseWheel>", _tabwheel)
 
-        tk.Label(side, text="local only  •  loopback lab  •  no game", bg=SIDEBAR,
-                 fg=SIDEBAR_MUTED, font=ui(8)).pack(side="bottom", pady=14)
+        tk.Frame(tabbar, bg=BORDER, height=1).pack(fill="x")
 
+        # ---- page body -----------------------------------------------------
         self.main = tk.Frame(self, bg=BG)
-        self.main.grid(row=0, column=1, sticky="nsew")
-
-        # Top bar holds the theme toggle (each page renders its own heading).
-        topbar = tk.Frame(self.main, bg=BG)
-        topbar.pack(fill="x", padx=24, pady=(16, 0))
-        self.topbar = topbar
-        self.theme_btn = tk.Button(
-            topbar, text=self._theme_label(), command=self._toggle_theme,
-            bg=PANEL2, fg=FG, activebackground=BORDER, activeforeground=FG,
-            bd=0, font=ui(9), padx=12, pady=5, cursor="hand2")
-        self.theme_btn.pack(side="right")
+        self.main.grid(row=2, column=0, sticky="nsew")
 
         self.body = tk.Frame(self.main, bg=BG)
-        self.body.pack(fill="both", expand=True, padx=24, pady=(10, 20))
+        self.body.pack(fill="both", expand=True, padx=24, pady=(18, 20))
         # Let pages expand to fill, and shrink with the window (without these
         # weights grid sizes the body to the widest page, overflowing the window).
         self.body.grid_rowconfigure(0, weight=1)
         self.body.grid_columnconfigure(0, weight=1)
 
         self.pages = {}
-        for name, builder in [("dashboard", self._page_dashboard),
-                              ("catalog", self._page_catalog),
+        for name, builder in [("catalog", self._page_catalog),
                               ("items", self._page_items),
                               ("planner", self._page_planner),
                               ("simulation", self._page_simulation),
@@ -559,6 +531,93 @@ class AokiHub(tk.Tk):
             self.pages[name] = f
             builder(f)
 
+        # Resize grip at the bottom-right (borderless windows have no border).
+        grip = tk.Label(self, text="◢", bg=BG, fg=MUTED, font=ui(11),
+                        cursor="bottom_right_corner")
+        grip.place(relx=1.0, rely=1.0, anchor="se")
+        grip.bind("<ButtonPress-1>", self._start_resize)
+        grip.bind("<B1-Motion>", self._on_resize)
+
+    # ---- custom window chrome (borderless) -------------------------------
+    def _start_move(self, event):
+        self._drag_off = (event.x_root - self.winfo_x(),
+                          event.y_root - self.winfo_y())
+
+    def _on_move(self, event):
+        if not hasattr(self, "_drag_off"):
+            return
+        self.geometry("+%d+%d" % (event.x_root - self._drag_off[0],
+                                  event.y_root - self._drag_off[1]))
+
+    def _start_resize(self, event):
+        self._resize_from = (event.x_root, event.y_root,
+                             self.winfo_width(), self.winfo_height())
+
+    def _on_resize(self, event):
+        if not hasattr(self, "_resize_from"):
+            return
+        minw, minh = self.minsize()
+        w = max(minw, self._resize_from[2] + event.x_root - self._resize_from[0])
+        h = max(minh, self._resize_from[3] + event.y_root - self._resize_from[1])
+        self.geometry("%dx%d" % (w, h))
+
+    def _minimize(self):
+        # Disable the borderless flag so the window can minimise/restore via
+        # the taskbar; _on_map turns it back on when it is restored.
+        try:
+            self.overrideredirect(False)
+            self.iconify()
+        except Exception:
+            pass
+
+    def _on_map(self, event=None):
+        # <Map> also fires for every child widget; only react to the window.
+        if event is not None and event.widget is not self:
+            return
+        if getattr(self, "pages", None):   # chrome only exists after the gate
+            try:
+                if not self.overrideredirect():
+                    self.after(30, lambda: self.overrideredirect(True))
+            except Exception:
+                pass
+
+    def _toggle_max(self):
+        try:
+            if getattr(self, "_maxed", False):
+                self.geometry(self._restore_geo)
+                self._maxed = False
+            else:
+                self._restore_geo = self.geometry()
+                sw = self.winfo_screenwidth()
+                sh = self.winfo_screenheight()
+                self.geometry("%dx%d+0+0" % (sw, sh))
+                self._maxed = True
+        except Exception:
+            pass
+
+    def _lock(self):
+        """Logout / re-lock: stop timers + server and show the license gate."""
+        for attr in ("_tick_id", "_poll_id"):
+            try:
+                self.after_cancel(getattr(self, attr))
+            except Exception:
+                pass
+        try:
+            self._lp_stop()
+        except Exception:
+            pass
+        self.planner_running = False
+        try:
+            self._save_state()
+        except Exception:
+            pass
+        for w in list(self.winfo_children()):
+            w.destroy()
+        self.pages = {}
+        self.nav_buttons = {}
+        self.overrideredirect(False)
+        self._show_license_gate()
+
     def _load_logo(self, size):
         """Load the aokimarket mark as a Tk image, or None if unavailable."""
         path = os.path.join(BUNDLE_DIR, "assets", "logo.png")
@@ -573,27 +632,41 @@ class AokiHub(tk.Tk):
         except Exception:
             return None
 
-    _PAGE_TITLES = {
-        "dashboard": "Dashboard", "catalog": "Catalog", "items": "Items",
-        "planner": "Planner", "simulation": "Simulation", "protocol": "Protocol",
-        "localproto": "Local Protocol", "fuzzer": "Fuzzer",
-        "detection": "Detection", "workers": "Workers", "scripts": "Scripts",
-        "notes": "Notes", "about": "About",
-    }
-
     def _show_page(self, name):
         self._current_page = name
         self.pages[name].tkraise()
-        for n, (b, acc, row) in self.nav_buttons.items():
+        active = None
+        for n, (b, ind, cell) in self.nav_buttons.items():
             if n == name:
-                b.configure(bg=SIDEBAR_ACTIVE, fg=SIDEBAR_FG)
-                acc.configure(bg=ACCENT)
+                b.configure(bg=PANEL2, fg=FG)
+                ind.configure(bg=ACCENT)
+                cell.configure(bg=PANEL2)
+                active = cell
             else:
-                b.configure(bg=SIDEBAR, fg=SIDEBAR_MUTED)
-                acc.configure(bg=SIDEBAR)
-        if hasattr(self, "_activity"):
-            self._note_activity("opened %s" % self._PAGE_TITLES.get(name, name))
-        self._refresh_dashboard()
+                b.configure(bg=BG, fg=MUTED)
+                ind.configure(bg=BG)
+                cell.configure(bg=BG)
+        self._reveal_tab(active)
+
+    def _reveal_tab(self, cell):
+        """Scroll the tab strip so the active tab is fully visible."""
+        can = getattr(self, "_tab_canvas", None)
+        if cell is None or can is None:
+            return
+        try:
+            tabs = cell.master
+            total = tabs.winfo_width()
+            if total <= 1:
+                return
+            x, w = cell.winfo_x(), cell.winfo_width()
+            view_w = can.winfo_width()
+            left = can.canvasx(0)
+            if x < left:
+                can.xview_moveto(x / total)
+            elif x + w > left + view_w:
+                can.xview_moveto(max(0, x + w - view_w) / total)
+        except Exception:
+            pass
 
     # --------------------------- helpers ------------------------------------
     def _load_state(self):
@@ -656,159 +729,6 @@ class AokiHub(tk.Tk):
         self._save_state()
         if hasattr(self, "catalog_tree"):
             self._refresh_catalog()
-        if hasattr(self, "dash_packs"):
-            self.dash_packs.configure(text=str(len(packs)))
-
-    # --------------------------- dashboard ----------------------------------
-    def _page_dashboard(self, f):
-        tk.Label(f, text="Dashboard", bg=BG, fg=FG,
-                 font=ui(22, "bold")).pack(anchor="w")
-        tk.Label(f, text="Local planning only  •  no game control  •  no networking",
-                 bg=BG, fg=MUTED, font=ui(10)).pack(anchor="w",
-                                                              pady=(2, 12))
-
-        # Scrollable body so the layout never clips on a short window.
-        outer = tk.Frame(f, bg=BG)
-        outer.pack(fill="both", expand=True)
-        canvas = tk.Canvas(outer, bg=BG, bd=0, highlightthickness=0)
-        vsb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
-        canvas.configure(yscrollcommand=vsb.set)
-        vsb.pack(side="right", fill="y")
-        canvas.pack(side="left", fill="both", expand=True)
-        f = tk.Frame(canvas, bg=BG)
-        win = canvas.create_window((0, 0), window=f, anchor="nw")
-        f.bind("<Configure>",
-               lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>",
-                    lambda e: canvas.itemconfigure(win, width=e.width))
-        self._dash_canvas = canvas
-
-        def stat(parent, label, value, color):
-            c = card(parent)
-            c.pack(side="left", fill="both", expand=True, padx=(0, 12),
-                   ipadx=8)
-            tk.Label(c, text=label, bg=PANEL, fg=MUTED,
-                     font=ui(9)).pack(anchor="w", padx=16, pady=(14, 0))
-            v = tk.Label(c, text=value, bg=PANEL, fg=color,
-                         font=ui(26, "bold"))
-            v.pack(anchor="w", padx=16, pady=(0, 14))
-            return v
-
-        row = tk.Frame(f, bg=BG)
-        row.pack(fill="x")
-        self.dash_packs = stat(row, "PACKS LOADED", str(len(self.packs)), ACCENT)
-        self.dash_tasks = stat(row, "PLANNER TASKS", str(len(self.state["tasks"])), FG)
-        self.dash_clients = stat(row, "MOCK CLIENTS", "0", OK)
-
-        # ---- two-column body: quick start (left) + jump-to (right) ----------
-        cols = tk.Frame(f, bg=BG)
-        cols.pack(fill="x", pady=(14, 0))
-        cols.grid_columnconfigure(0, weight=3, uniform="dash")
-        cols.grid_columnconfigure(1, weight=2, uniform="dash")
-        cols.grid_rowconfigure(0, weight=1, minsize=180)
-
-        left = card(cols)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
-        tk.Label(left, text="Quick start", bg=PANEL, fg=FG,
-                 font=ui(12, "bold")).pack(anchor="w", padx=16, pady=(14, 6))
-        for line in [
-            "• Catalog — load a pack.json to browse item packs (read-only).",
-            "• Planner — add Farm / Plant / Splice / Rotation tasks with local countdowns.",
-            "• Local Protocol — a loopback-only mock server + multi-client bot panel.",
-            "• Workers — local Lua job hosts, each with its own sandbox and log.",
-            "• Scripts — write and run sandboxed Lua from the scripts folder.",
-            "• Notes — scratch pad saved next to the app.",
-        ]:
-            tk.Label(left, text=line, bg=PANEL, fg=MUTED, justify="left",
-                     wraplength=560, anchor="w",
-                     font=ui(10)).pack(anchor="w", padx=16, pady=1)
-
-        # Session / status block.
-        status = tk.Frame(left, bg=PANEL)
-        status.pack(fill="x", padx=16, pady=(12, 14))
-        tk.Label(status, text="Session", bg=PANEL, fg=MUTED,
-                 font=ui(9, "bold")).pack(anchor="w", pady=(0, 4))
-        self.dash_session = tk.Label(
-            status, text=self._session_summary(), bg=PANEL, fg=MUTED,
-            justify="left", font=ui(10))
-        self.dash_session.pack(anchor="w")
-
-        right = tk.Frame(cols, bg=BG)
-        right.grid(row=0, column=1, sticky="nsew")
-
-        # Jump-to card.
-        jcard = card(right)
-        jcard.pack(fill="x")
-        tk.Label(jcard, text="Jump to", bg=PANEL, fg=FG,
-                 font=ui(12, "bold")).pack(anchor="w", padx=16, pady=(14, 8))
-        grid = tk.Frame(jcard, bg=PANEL)
-        grid.pack(fill="x", padx=14, pady=(0, 14))
-        grid.grid_columnconfigure(0, weight=1)
-        grid.grid_columnconfigure(1, weight=1)
-        jumps = [("Catalog", "catalog"), ("Items", "items"),
-                 ("Planner", "planner"), ("Simulation", "simulation"),
-                 ("Local Protocol", "localproto"), ("Workers", "workers"),
-                 ("Scripts", "scripts"), ("Notes", "notes")]
-        for i, (label, page) in enumerate(jumps):
-            b = tk.Button(grid, text=label, anchor="w", bd=0,
-                          bg=PANEL2, fg=FG, activebackground=BORDER,
-                          activeforeground=FG, font=ui(10),
-                          padx=12, pady=5, cursor="hand2",
-                          command=lambda p=page: self._show_page(p))
-            b.grid(row=i // 2, column=i % 2, sticky="ew", padx=3, pady=2)
-
-        # Last-session card (persisted locally, no networking).
-        last = card(right)
-        last.pack(fill="both", expand=True, pady=(12, 0))
-        tk.Label(last, text="Last session", bg=PANEL, fg=FG,
-                 font=ui(12, "bold")).pack(anchor="w", padx=16, pady=(14, 4))
-        self.dash_last = tk.Label(
-            last, text=self._last_session_text(), bg=PANEL, fg=MUTED,
-            justify="left", anchor="w", font=ui(10))
-        self.dash_last.pack(anchor="w", fill="x", padx=16)
-        tk.Label(last, text="This session", bg=PANEL, fg=MUTED,
-                 font=ui(9, "bold")).pack(anchor="w", padx=16, pady=(10, 2))
-        self.dash_activity = tk.Label(
-            last, text=self._activity_text(), bg=PANEL, fg=MUTED,
-            justify="left", anchor="w", font=mono(9))
-        self.dash_activity.pack(anchor="w", fill="x", padx=16, pady=(0, 14))
-
-    def _session_summary(self):
-        """One-line summary of locally-held state (no networking involved)."""
-        tasks = self.state.get("tasks", [])
-        active = sum(1 for t in tasks if t.get("active", True))
-        theme = "light" if self._theme_name == "light" else "dark"
-        return ("Packs: %d  •  Tasks: %d active / %d total\n"
-                "Theme: %s  •  Network access: OFF\n"
-                "Data: aokihub_state.json + notes (local only)"
-                % (len(self.packs), active, len(tasks), theme))
-
-    def _last_session_text(self):
-        """Summary of the previous run, read from local state."""
-        ps = self._prev_session or {}
-        if not ps.get("ended_at"):
-            return "No previous session recorded yet."
-        dur = int(ps.get("duration_s", 0))
-        mins, secs = divmod(dur, 60)
-        return ("Ended %s  •  lasted %dm %02ds\n"
-                "Packs: %s  •  Tasks: %s  •  Theme: %s"
-                % (ps.get("ended_at", "?"), mins, secs,
-                   ps.get("packs", 0), ps.get("tasks", 0),
-                   ps.get("theme", "dark")))
-
-    def _activity_text(self):
-        if not self._activity:
-            return "no activity yet — open a page or load a pack"
-        return "\n".join(self._activity[-5:])
-
-    def _refresh_dashboard(self):
-        """Update the dynamic dashboard labels (safe to call any time)."""
-        if hasattr(self, "dash_last"):
-            self.dash_last.configure(text=self._last_session_text())
-        if hasattr(self, "dash_activity"):
-            self.dash_activity.configure(text=self._activity_text())
-        if hasattr(self, "dash_session"):
-            self.dash_session.configure(text=self._session_summary())
 
     # ---------------------------- catalog -----------------------------------
     def _page_catalog(self, f):
@@ -1134,8 +1054,6 @@ class AokiHub(tk.Tk):
         self.p_target.delete(0, "end")
         self._save_state()
         self._refresh_tasks()
-        if hasattr(self, "dash_tasks"):
-            self.dash_tasks.configure(text=str(len(self.state["tasks"])))
 
     def _remove_task(self):
         sel = self.task_tree.selection()
@@ -1145,8 +1063,6 @@ class AokiHub(tk.Tk):
         del self.state["tasks"][idx]
         self._save_state()
         self._refresh_tasks()
-        if hasattr(self, "dash_tasks"):
-            self.dash_tasks.configure(text=str(len(self.state["tasks"])))
 
     def _clear_tasks(self):
         if not self.state["tasks"]:
@@ -1155,8 +1071,6 @@ class AokiHub(tk.Tk):
             self.state["tasks"] = []
             self._save_state()
             self._refresh_tasks()
-            if hasattr(self, "dash_tasks"):
-                self.dash_tasks.configure(text="0")
 
     def _refresh_tasks(self):
         for i in self.task_tree.get_children():
@@ -1349,28 +1263,36 @@ class AokiHub(tk.Tk):
         except Exception:
             return []
 
+    def _alive(self, name):
+        """True if the named widget attribute still exists (not destroyed)."""
+        w = getattr(self, name, None)
+        try:
+            return w is not None and int(w.winfo_exists()) == 1
+        except Exception:
+            return False
+
     def _refresh_script_choices(self):
         names = self._list_scripts()
-        if hasattr(self, "w_script_combo"):
+        if self._alive("w_script_combo"):
             self.w_script_combo["values"] = names
             if names and not self.w_script_combo.get():
                 self.w_script_combo.current(0)
-        if hasattr(self, "sim_script"):
+        if self._alive("sim_script"):
             self.sim_script["values"] = names
             if names and not self.sim_script.get():
                 self.sim_script.current(0)
-        if hasattr(self, "script_list"):
+        if self._alive("script_list"):
             self.script_list.delete(0, "end")
             for n in names:
                 self.script_list.insert("end", n)
 
     def _refresh_worker_choices(self):
         names = self.manager.names()
-        if hasattr(self, "run_worker_combo"):
+        if self._alive("run_worker_combo"):
             self.run_worker_combo["values"] = names
             if names and not self.run_worker_combo.get():
                 self.run_worker_combo.current(0)
-        if hasattr(self, "sim_worker"):
+        if self._alive("sim_worker"):
             self.sim_worker["values"] = names
             if names and not self.sim_worker.get():
                 self.sim_worker.current(0)
@@ -1705,12 +1627,12 @@ class AokiHub(tk.Tk):
         cols = ("name", "state", "latency", "msgs")
         self.lp_tree = ttk.Treeview(treewrap, columns=cols, show="headings",
                                     height=8)
-        for c, t, w, a in [("name", "Client", 90, "w"),
+        for c, t, w, a in [("name", "Client", 74, "w"),
                            ("state", "State", 100, "w"),
-                           ("latency", "Latency", 80, "center"),
-                           ("msgs", "Msgs", 60, "center")]:
+                           ("latency", "Latency", 84, "center"),
+                           ("msgs", "Msgs", 58, "center")]:
             self.lp_tree.heading(c, text=t)
-            self.lp_tree.column(c, width=w, minwidth=50, anchor=a,
+            self.lp_tree.column(c, width=w, minwidth=46, anchor=a,
                                 stretch=True)
         self.lp_tree.tag_configure("off", foreground=MUTED)
         self.lp_tree.tag_configure("on", foreground=OK)
@@ -1812,10 +1734,6 @@ class AokiHub(tk.Tk):
             self.lp_stats.configure(
                 text="connections %d · logins %d · messages %d · rejected %d"
                 % (s["connections"], s["logins"], s["messages"], s["rejected"]))
-        if hasattr(self, "dash_clients"):
-            on = sum(1 for c in self._lp_clients
-                     if c["client"] and c["client"].connected)
-            self.dash_clients.configure(text=str(on))
 
     # ---- server -----------------------------------------------------------
     def _lp_start(self):
@@ -2158,7 +2076,7 @@ class AokiHub(tk.Tk):
         self._refresh_worker_tree()
         self._render_worker_log()
         self._render_simulation()
-        self.after(500, self._poll_workers)
+        self._poll_id = self.after(500, self._poll_workers)
 
     # ---------------------------- scripts -----------------------------------
     def _page_scripts(self, f):
@@ -2334,10 +2252,10 @@ class AokiHub(tk.Tk):
     # ---------------------------- utilities ---------------------------------
     def _btn(self, parent, text, cmd, accent=False):
         bg = ACCENT if accent else PANEL2
-        fg = "#ffffff" if accent else FG
+        fg = BG if accent else FG          # black text on the white accent
         hover = ACCENT2 if accent else BORDER
         b = tk.Button(parent, text=text, command=cmd, bg=bg, fg=fg, bd=0,
-                      activebackground=hover, activeforeground="#ffffff",
+                      activebackground=hover, activeforeground=fg,
                       font=ui(10, "bold"), padx=14, pady=6,
                       cursor="hand2")
         return b
@@ -2354,7 +2272,7 @@ class AokiHub(tk.Tk):
                     t["remaining"] = t["interval"]
             self._refresh_tasks()
         self._drain_proto_log()
-        self.after(1000, self._tick)
+        self._tick_id = self.after(1000, self._tick)
 
 
 if __name__ == "__main__":

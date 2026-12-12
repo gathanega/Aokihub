@@ -13,9 +13,11 @@ catalog browser, an item database viewer, a task planner, a local grid
 simulation, sandboxed Lua scripting, a protocol playground, and a
 loopback-only **Login Lab** mock login surface.
 
-It is branded as **aokimarket · aokihub studio** and its UI follows the
-[planmd.id](https://github.com/gathanega/planmd.id) design system (teal + coral,
-Plus Jakarta Sans + JetBrains Mono, light/dark themes).
+It is branded as **aokimarket · aokihub studio** in a single **pure-black,
+white-text** theme with a **horizontal top tab bar** and Plus Jakarta Sans +
+JetBrains Mono. There is no light theme and no theme toggle. The tab-bar layout
+is inspired by dark tooling UIs; this app is original and is **not** a rebuild
+of, or affiliated with, any third-party bot tool.
 
 ### Hard boundaries (P0 — never cross)
 - **No connection to any external host.** The only socket is a mock server bound
@@ -66,32 +68,43 @@ detection/        # YARA rules; examples/ # detectors; tools/ # quarantine helpe
 - Deps: `pip install -r requirements.txt` (adds `lupa`, `argon2-cffi`)
 
 ## 5. UI / theme (P0)
-- Palette + type scale follow planmd.id tokens in `THEMES` (dark + light).
+- Single dark palette in `THEMES` (key `"dark"` only): pure-black `BG`/`SIDEBAR`
+  (`#000000`), cards `#0d0d0d`, white `FG`, grey `MUTED`, white `ACCENT`.
+  **Do not add a light theme or a theme toggle** — it was removed by request.
 - Module-level `BG, PANEL, MUTED, ACCENT, …` globals are **rebound** by
   `set_theme()`; ~200 widget call sites keep using the literals unchanged.
-- `recolor_tree()` repaints widgets on a theme switch using the roles captured
-  by `_install_theme_hooks()` (wraps Tk widget constructors). **Never** hardcode
-  a hex that duplicates a palette value — it will be mis-mapped on a switch.
-  Sidebar text uses fixed `SIDEBAR_FG` / `SIDEBAR_MUTED` / `SIDEBAR_ACTIVE`.
 - Fonts via `ui(size, weight)` / `mono(size)` helpers (fallback Segoe UI /
   Consolas if Plus Jakarta Sans / JetBrains Mono are absent).
-- The sidebar shows the **aokimarket logo** on a light tile (`assets/logo.png`).
-- The header has a **light/dark toggle** persisted in `aokihub_state.json`.
+- Navigation is a **horizontal top tab bar** built in `_build_layout`: a brand
+  (logo + wordmark) then one tab per page. Each `nav_buttons[name]` is
+  `(button, underline, cell)`; `_show_page` fills the active cell + white
+  underline. Tabs live in a Canvas (`_tab_canvas`) with fixed-size cells
+  (`pack_propagate(False)`) so the underline is never clipped at high DPI, and
+  `_reveal_tab` scrolls the active tab into view. The wheel scrolls them
+  sideways.
+- The window is **borderless** (`overrideredirect(True)`) with custom chrome in
+  `_build_layout`: a 36px title bar (logo, centred title, minimise / maximise /
+  logout / close) plus a bottom-right resize grip. Handlers: `_start_move` /
+  `_on_move`, `_toggle_max` (`_maxed` + `_restore_geo`), `_start_resize` /
+  `_on_resize`, `_minimize` (drops override so the taskbar can restore;
+  `_on_map` re-applies it), `_lock` (logout: cancel `_tick_id` / `_poll_id`,
+  stop the mock server, destroy pages, show the license gate). The title bar is
+  `pack_propagate(False)` so packed children cannot grow it.
+- Widgets created by page builders outlive `_lock` only until the gate returns;
+  after pages are destroyed, use the `_alive(name)` guard (as
+  `_refresh_script_choices` / `_refresh_worker_choices` do) before touching
+  cached widget attributes.
 - **Startup is gated by a license screen** (`_show_license_gate`): it shows the
   safety disclaimer (`LICENSE_DISCLAIMER`) + the MIT text (`LICENSE_TEXT`), with
   **I Agree — Continue** (`_accept_license`) or **Quit**. The app body
-  (`_build_layout`, pages, timers) is only built after acceptance, so
-  `_toggle_theme` must tolerate `self.pages` not existing yet.
+  (`_build_layout`, pages, timers) is only built after acceptance.
 - Pages are `grid`ded into `self.body`, which sets `grid_rowconfigure(0, 1)` /
   `grid_columnconfigure(0, 1)` — **keep these weights**, or the widest page
   forces the body past the window and clips the right edge.
-- **Dashboard** (`_page_dashboard`) scrolls inside a Canvas: 3 stat cards, a
-  Quick-start card (left), a Jump-to grid + a **Last session** card (right).
-  `_last_session_text` reads `state["last_session"]` (written by `_on_close`);
-  `_activity_text` shows the live `_activity` log; `_refresh_dashboard` updates
-  both. Call `_note_activity(...)` for any new local action worth surfacing.
+- There is **no Dashboard** (removed by request); the default page is
+  `catalog`. Do not reintroduce a stat/last-session dashboard.
 - Primer pages (`_page_protocol` / `_page_detection`) are tabbed: each tab is
-  `(button, stripe, row)`; the active one shows a teal `ACCENT` stripe.
+  `(button, stripe, row)`; the active one shows a white `ACCENT` stripe.
 - **Local Protocol** (`_page_localproto`) is a loopback-only mock *bot panel*:
   a `Bot simulation` bar (latency slider `lp_latency` + `lp_lag` jitter toggle,
   applied by `_lp_sim_delay` before each `_lp_do_*` call) over a multi-client

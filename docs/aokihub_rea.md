@@ -44,8 +44,8 @@ There is **no** `urllib`, `requests`, `http`, `asyncio`, `ssl`, `subprocess`,
 
 ✅ **PROVEN**
 1. **GUI process** — `app.py:__main__` → `AokiHub(tk.Tk)` → `_build_layout()`
-   registers all pages (`app.py:182–195`); initial page is `dashboard`
-   (`app.py:111` schedule → `_show_page`).
+   registers all pages; initial page is `catalog` (`_build_layout` →
+   `_show_page`).
 2. **Launcher** — `run_aokihub.bat:5–15` prefers `pythonw app.py`, then
    `python app.py`; prints install hint if neither exists.
 3. **Frozen exe** — `app.py:27–32` switches `APP_DIR` to `sys.executable`'s

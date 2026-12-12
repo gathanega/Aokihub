@@ -44,18 +44,18 @@ import accounts
 import auth_proto
 import login_core
 
-# ---- theme (matches the rest of aokihub: planmd.id dark tokens) ----------- #
-BG = "#081a1f"
-PANEL = "#0e262c"
-PANEL2 = "#143038"
-BORDER = "#1f3e47"
-FG = "#e8f4f6"
-MUTED = "#8fb0b8"
-ACCENT = "#4fc3d4"
-ACCENT2 = "#3aa9ba"
-OK = "#4cd08a"
-WARN = "#f2c14e"
-BAD = "#f0868a"
+# ---- theme (matches the rest of aokihub: pure black + white) -------------- #
+BG = "#000000"
+PANEL = "#0d0d0d"
+PANEL2 = "#1a1a1a"
+BORDER = "#2e2e2e"
+FG = "#ffffff"
+MUTED = "#a6a6a6"
+ACCENT = "#ffffff"
+ACCENT2 = "#d0d0d0"
+OK = "#d9d9d9"
+WARN = "#b3b3b3"
+BAD = "#f2f2f2"
 
 FONT_UI = "Plus Jakarta Sans"
 FONT_MONO = "JetBrains Mono"
@@ -154,8 +154,10 @@ class LoginApp(tk.Tk):
     def _button(self, parent, text, command, accent=False, width=12):
         b = tk.Button(parent, text=text, command=command, bd=0,
                       bg=ACCENT if accent else PANEL2,
-                      fg=FG, activebackground=ACCENT2 if accent else BORDER,
-                      activeforeground=FG, font=(UI_FONT, 10, "bold"),
+                      fg=BG if accent else FG,
+                      activebackground=ACCENT2 if accent else BORDER,
+                      activeforeground=BG if accent else FG,
+                      font=(UI_FONT, 10, "bold"),
                       padx=14, pady=7, cursor="hand2", width=width,
                       disabledforeground=MUTED)
         return b
