@@ -52,10 +52,19 @@ python app.py
 cd aokihub
 powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
 ```
-
 Requires Python 3.10+ (Tkinter included) and PyInstaller.
 
+A GitHub Actions workflow (`.github/workflows/build.yml`) also builds the
+`.exe` from source on every push, uploads it as an artifact, and attaches it to
+the release when you push a `v*` tag.
+
 State/notes are written to `%LOCALAPPDATA%\aokihub\` when running the `.exe`.
+
+### Dependencies
+```powershell
+pip install -r requirements.txt       # detection examples
+pip install -r requirements-dev.txt   # + PyInstaller (build)
+```
 
 ---
 

@@ -1,0 +1,56 @@
+name: Build EXE
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build standalone aokihub.exe
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Build executable with PyInstaller
+        working-directory: aokihub
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed `
+            --name aokihub `
+            --add-data "pack.json;." `
+            app.py
+
+      - name: Show artifact + hash
+        run: |
+          Get-Item aokihub/dist/aokihub.exe | Select-Object FullName, Length
+          (Get-FileHash aokihub/dist/aokihub.exe -Algorithm SHA256).Hash
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aokihub-exe
+          path: aokihub/dist/aokihub.exe
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: aokihub/dist/aokihub.exe
+          generate_release_notes: true

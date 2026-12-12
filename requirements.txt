@@ -1,0 +1,5 @@
+# Runtime dependencies for the detection examples.
+# The aokihub app itself uses only the Python standard library.
+
+yara-python>=4.5
+pefile>=2024.8.26
