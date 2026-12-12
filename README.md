@@ -20,6 +20,9 @@ produced from a **static, read-only** triage of the risky third-party
 | `aokihub/run_aokihub.bat` | Run from source |
 | `aokihub/build_exe.ps1` | Rebuild the `.exe` with PyInstaller |
 | `detection/lucifer_v289.yar` | YARA detection / blocklisting rules |
+| `detection/themida_growtopia_rewritten.yar` | Rewritten, configurable Themida/Growtopia rules |
+| `examples/yara_scan.py` | Load rules and scan (needs `yara-python`) |
+| `examples/detect.py` | Pure-Python detector (no YARA engine needed) |
 | `tools/quarantine-lucifer.ps1` | Quarantine / purge / restore helper |
 | `docs/lucifer_v2.89_triage_report.md` | Static triage report |
 
@@ -70,6 +73,31 @@ powershell -ExecutionPolicy Bypass -File .\tools\quarantine-lucifer.ps1 -WhatIf
 powershell -ExecutionPolicy Bypass -File .\tools\quarantine-lucifer.ps1 -Force
 ```
 Never executes a sample; records SHA-256 manifests and can restore.
+
+### Improved rules — `detection/themida_growtopia_rewritten.yar`
+Four separately-addressable rules (YARA has no variables, so config = rule
+selection):
+
+| Rule | Needs plaintext strings | Confidence |
+|---|---|---|
+| `THEMIDA_GT_strict` | yes | high |
+| `THEMIDA_GT_nostrings` | no (works on encrypted samples) | medium-high |
+| `THEMIDA_GT_portable` | no (no modules required) | low-medium |
+| `THEMIDA_GT_hash` | — | definitive |
+
+### Scan examples
+```powershell
+pip install yara-python          # for yara_scan.py
+python examples\yara_scan.py "C:\path\to\scan"
+
+pip install pefile               # for detect.py (no YARA engine)
+python examples\detect.py "C:\path\to\scan"
+```
+
+> Packer heuristics can false-positive on legitimate Themida-protected software.
+> Treat `THEMIDA_GT_nostrings` / `THEMIDA_GT_portable` as triage signals; the
+> hash rules are the only definitive ones.
+
 
 ---
 
