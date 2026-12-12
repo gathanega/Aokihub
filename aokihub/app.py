@@ -4,12 +4,13 @@ aokihub - a clean, offline, black-themed planning utility.
 
 This is an ORIGINAL, benign application. It:
   * does NOT control, inject into, or automate any game client
-  * does NOT use the network
+  * does NOT connect to any external host (the only socket is a mock server
+    bound to 127.0.0.1, used to teach framing/dispatch locally)
   * does NOT collect or store credentials
-  * only reads a local JSON config you point it at, and keeps local notes/tasks
 
 It exists as a safe replacement for the risky "Lucifer" tooling: a catalog
-browser, a local task planner with countdowns, a countdown timer, and notes.
+browser, a local task planner with countdowns, a countdown timer, notes, and a
+local protocol playground.
 """
 
 import json
@@ -20,6 +21,8 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 
 import items_dat
+import mock_proto
+import proto_docs
 from lua_engine import HAVE_LUA, LUA_IMPL
 from sim import Simulation
 from workers import WorkerManager
@@ -179,6 +182,8 @@ class AokiHub(tk.Tk):
                             ("items", "Items"), ("planner", "Planner"),
                             ("timers", "Timers"),
                             ("simulation", "Simulation"),
+                            ("protocol", "Protocol"),
+                            ("localproto", "Local Protocol"),
                             ("workers", "Workers"), ("scripts", "Scripts"),
                             ("notes", "Notes"), ("about", "About")]:
             b = tk.Button(side, text="  " + label, anchor="w", bd=0,
@@ -189,7 +194,7 @@ class AokiHub(tk.Tk):
             b.pack(fill="x", padx=10, pady=1)
             self.nav_buttons[name] = b
 
-        tk.Label(side, text="v1.0  •  local only  •  no network", bg=SIDEBAR,
+        tk.Label(side, text="local only  •  loopback mock server  •  no game", bg=SIDEBAR,
                  fg="#55555f", font=("Segoe UI", 8)).pack(side="bottom",
                                                           pady=14)
 
@@ -203,6 +208,8 @@ class AokiHub(tk.Tk):
                               ("planner", self._page_planner),
                               ("timers", self._page_timers),
                               ("simulation", self._page_simulation),
+                              ("protocol", self._page_protocol),
+                              ("localproto", self._page_localproto),
                               ("workers", self._page_workers),
                               ("scripts", self._page_scripts),
                               ("notes", self._page_notes),
@@ -979,6 +986,250 @@ class AokiHub(tk.Tk):
         self.selected_worker = self._selected_worker_name()
         self._render_worker_log()
 
+    # --------------------------- protocol primer ----------------------------
+    def _page_protocol(self, f):
+        tk.Label(f, text="Protocol primer", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+        tk.Label(f, text="How game clients are layered — documentation only, "
+                         "no client to any game",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                                                              pady=(2, 12))
+
+        body = tk.Frame(f, bg=BG)
+        body.pack(fill="both", expand=True)
+
+        left = tk.Frame(body, bg=BG)
+        left.pack(side="left", fill="y", padx=(0, 12))
+        self.proto_tabs = {}
+        sections = ([(title.split(". ", 1)[1], title, text)
+                     for title, text in proto_docs.LAYERS]
+                    + [("Limits", "What a client is not", proto_docs.WHY_NOT_REAL),
+                       ("Try it", "Try it locally", proto_docs.AUTH_DEMO),
+                       ("Defence", "The defensive view",
+                        proto_docs.DEFENSIVE_NOTES)])
+        for key, label, _text in sections:
+            b = tk.Button(left, text="  " + label, anchor="w", bd=0,
+                          bg=SIDEBAR, fg=MUTED, activebackground=PANEL2,
+                          activeforeground=FG, font=("Segoe UI", 10),
+                          padx=10, pady=8, cursor="hand2",
+                          command=lambda k=key: self._proto_show(k))
+            b.pack(fill="x", pady=1)
+            self.proto_tabs[key] = b
+
+        right = tk.Frame(body, bg=BG)
+        right.pack(side="left", fill="both", expand=True)
+        self.proto_title = tk.Label(right, text="", bg=BG, fg=ACCENT,
+                                    font=("Segoe UI Semibold", 14), anchor="w")
+        self.proto_title.pack(anchor="w", pady=(0, 8))
+        wrap = tk.Frame(right, bg=BG)
+        wrap.pack(fill="both", expand=True)
+        self.proto_text = tk.Text(wrap, bg=PANEL, fg=FG, bd=0,
+                                  font=("Consolas", 10), wrap="word",
+                                  highlightbackground=BORDER,
+                                  highlightthickness=1, padx=14, pady=12)
+        vs = ttk.Scrollbar(wrap, orient="vertical", command=self.proto_text.yview)
+        self.proto_text.configure(yscrollcommand=vs.set, state="disabled")
+        self.proto_text.pack(side="left", fill="both", expand=True)
+        vs.pack(side="right", fill="y")
+
+        self._proto_sections = sections
+        self._proto_show(sections[0][0])
+
+    def _proto_show(self, key):
+        for k, b in self.proto_tabs.items():
+            b.configure(bg=PANEL if k == key else SIDEBAR,
+                        fg=FG if k == key else MUTED)
+        for k, label, text in self._proto_sections:
+            if k == key:
+                self.proto_title.configure(text=label)
+                self.proto_text.configure(state="normal")
+                self.proto_text.delete("1.0", "end")
+                self.proto_text.insert("1.0", text.strip())
+                self.proto_text.configure(state="disabled")
+                return
+
+    # --------------------------- local protocol -----------------------------
+    def _page_localproto(self, f):
+        tk.Label(f, text="Local Protocol", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+        self.lp_status = tk.Label(
+            f, text="Mock server — binds 127.0.0.1 only. Not Growtopia.",
+            bg=BG, fg=MUTED, font=("Segoe UI", 10))
+        self.lp_status.pack(anchor="w", pady=(2, 12))
+
+        bar = tk.Frame(f, bg=BG)
+        bar.pack(fill="x", pady=(0, 10))
+        self._btn(bar, "Start server", self._lp_start).pack(side="left",
+                                                            padx=(0, 6))
+        self._btn(bar, "Stop server", self._lp_stop).pack(side="left", padx=6)
+        self._btn(bar, "Connect", self._lp_connect).pack(side="left", padx=6)
+        self._btn(bar, "Disconnect", self._lp_disconnect).pack(side="left",
+                                                               padx=6)
+
+        form = card(f)
+        form.pack(fill="x", pady=(0, 10))
+        inner = tk.Frame(form, bg=PANEL)
+        inner.pack(fill="x", padx=14, pady=10)
+
+        tk.Label(inner, text="Port", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w")
+        self.lp_port = tk.Entry(inner, bg=PANEL2, fg=FG, bd=0, width=8,
+                                insertbackground=FG, font=("Segoe UI", 10))
+        self.lp_port.grid(row=1, column=0, padx=(0, 12), ipady=4)
+        self.lp_port.insert(0, "(auto)")
+
+        tk.Label(inner, text="User", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).grid(row=0, column=1, sticky="w")
+        self.lp_user = tk.Entry(inner, bg=PANEL2, fg=FG, bd=0, width=14,
+                                insertbackground=FG, font=("Segoe UI", 10))
+        self.lp_user.grid(row=1, column=1, padx=(0, 12), ipady=4)
+        self.lp_user.insert(0, "demo")
+
+        tk.Label(inner, text="Password", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).grid(row=0, column=2, sticky="w")
+        self.lp_pass = tk.Entry(inner, bg=PANEL2, fg=FG, bd=0, width=14,
+                                insertbackground=FG, font=("Segoe UI", 10),
+                                show="*")
+        self.lp_pass.grid(row=1, column=2, padx=(0, 12), ipady=4)
+        self.lp_pass.insert(0, "demo")
+
+        self._btn(inner, "Login", self._lp_login, accent=True).grid(
+            row=1, column=3, padx=(0, 8))
+
+        tk.Label(inner, text="Say", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).grid(row=0, column=4, sticky="w")
+        self.lp_say = tk.Entry(inner, bg=PANEL2, fg=FG, bd=0, width=26,
+                               insertbackground=FG, font=("Segoe UI", 10))
+        self.lp_say.grid(row=1, column=4, padx=(0, 8), ipady=4)
+        self.lp_say.insert(0, "hello")
+        self._btn(inner, "Send", self._lp_say_send).grid(row=1, column=5,
+                                                         padx=(0, 8))
+        self._btn(inner, "Ping", self._lp_ping).grid(row=1, column=6,
+                                                     padx=(0, 8))
+        self._btn(inner, "Who", self._lp_who).grid(row=1, column=7)
+
+        self.lp_log = tk.Text(f, bg=PANEL, fg=FG, bd=0,
+                              font=("Consolas", 9), wrap="none",
+                              highlightbackground=BORDER, highlightthickness=1,
+                              state="disabled")
+        self.lp_log.pack(fill="both", expand=True)
+
+        self._lp_server = None
+        self._lp_client = None
+        self._lp_queue = []
+
+    # ---- local protocol actions -------------------------------------------
+    def _lp_write(self, line):
+        self.lp_log.configure(state="normal")
+        self.lp_log.insert("end", line + "\n")
+        self.lp_log.see("end")
+        self.lp_log.configure(state="disabled")
+
+    def _lp_log(self, line):
+        """Thread-safe log entry: server threads call this.
+
+        Tk widgets may only be touched from the main thread, so background
+        threads append here and `_drain_proto_log` (driven by the UI tick)
+        does the actual widget work.
+        """
+        self._lp_queue.append(line)
+
+    def _drain_proto_log(self):
+        if not self._lp_queue or not hasattr(self, "lp_log"):
+            return
+        pending = self._lp_queue[:]
+        del self._lp_queue[:]
+        self.lp_log.configure(state="normal")
+        for line in pending:
+            self.lp_log.insert("end", str(line) + "\n")
+        self.lp_log.see("end")
+        self.lp_log.configure(state="disabled")
+
+    def _lp_start(self):
+        if self._lp_server and self._lp_server.running:
+            self._lp_write("server already running")
+            return
+        self._lp_server = mock_proto.MockServer(log=self._lp_log)
+        ok, msg = self._lp_server.start()
+        if not ok:
+            self._lp_write("start failed: " + msg)
+            return
+        self.lp_port.delete(0, "end")
+        self.lp_port.insert(0, str(self._lp_server.port))
+        self.lp_status.configure(text="Mock server listening on 127.0.0.1:%d"
+                                      % self._lp_server.port, fg=OK)
+        self._drain_proto_log()
+
+    def _lp_stop(self):
+        if self._lp_server and self._lp_server.running:
+            self._lp_server.stop()
+        self.lp_status.configure(text="Mock server stopped — 127.0.0.1 only",
+                                 fg=MUTED)
+
+    def _lp_connect(self):
+        if not (self._lp_server and self._lp_server.running):
+            self._lp_write("start the server first")
+            return
+        self._lp_client = mock_proto.MockClient()
+        try:
+            ok, msg = self._lp_client.connect(port=self._lp_server.port)
+        except OSError as exc:
+            self._lp_write("connect failed: %s" % exc)
+            return
+        self._lp_write(msg)
+
+    def _lp_disconnect(self):
+        if self._lp_client:
+            self._lp_client.close()
+            self._lp_write("disconnected")
+
+    def _lp_login(self):
+        if not (self._lp_client and self._lp_client.connected):
+            self._lp_write("connect first")
+            return
+        try:
+            ok, msg = self._lp_client.login(self.lp_user.get().strip(),
+                                            self.lp_pass.get())
+        except OSError as exc:
+            self._lp_write("login failed: %s" % exc)
+            return
+        self._lp_write(("ok: " if ok else "denied: ") + str(msg))
+
+    def _lp_ping(self):
+        if not (self._lp_client and self._lp_client.connected):
+            self._lp_write("connect first")
+            return
+        try:
+            ok, msg = self._lp_client.ping()
+        except OSError as exc:
+            self._lp_write("ping failed: %s" % exc)
+            return
+        self._lp_write(("pong tick=%s" % msg) if ok else str(msg))
+
+    def _lp_say_send(self):
+        if not (self._lp_client and self._lp_client.connected):
+            self._lp_write("connect first")
+            return
+        try:
+            ok, msg = self._lp_client.say(self.lp_say.get())
+        except OSError as exc:
+            self._lp_write("say failed: %s" % exc)
+            return
+        self._lp_write(str(msg))
+
+    def _lp_who(self):
+        if not (self._lp_client and self._lp_client.connected):
+            self._lp_write("connect first")
+            return
+        try:
+            ok, msg = self._lp_client.who()
+        except OSError as exc:
+            self._lp_write("who failed: %s" % exc)
+            return
+        self._lp_write("online: " + (", ".join(msg) if ok and msg else str(msg)))
+
+    # --------------------------- protocol primer ----------------------------
+
     def _page_workers(self, f):
         tk.Label(f, text="Workers", bg=BG, fg=FG,
                  font=("Segoe UI Semibold", 22)).pack(anchor="w")
@@ -1301,6 +1552,7 @@ class AokiHub(tk.Tk):
                     self._log("%s -> %s (x%s)" % (t["type"], t["target"], t["qty"]))
                     t["remaining"] = t["interval"]
             self._refresh_tasks()
+        self._drain_proto_log()
         self.after(1000, self._tick)
 
 

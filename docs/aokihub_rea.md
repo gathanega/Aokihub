@@ -35,9 +35,10 @@ app.py ──► workers.py ──► lua_engine.py ──► lupa (Lua 5.5)
    └──► tkinter/ttk        (UI)
 ```
 
-There is **no** `socket`, `urllib`, `requests`, `http`, `asyncio`, `ssl`,
-`subprocess`, `ctypes`, `eval`, `exec`, or `pickle` import anywhere in the repo
-(✅ PROVEN — repo-wide grep returned no matches).
+There is **no** `urllib`, `requests`, `http`, `asyncio`, `ssl`, `subprocess`,
+`ctypes`, `eval`, `exec`, or `pickle` import anywhere in the repo
+(✅ PROVEN - repo-wide grep returned no matches). `socket` appears only in
+`mock_proto.py`, bound to loopback (see §1.4).
 
 ### 1.2 Entry points
 
@@ -77,10 +78,21 @@ non-writable location).
 
 ### 1.4 Network / API flow
 
-✅ **PROVEN — there is none.** No networking imports (grep), no URLs, no
-sockets, no HTTP client. The "event bus" in `sim.py:139` is an in-process list
-of `Sandbox` objects; `emit()` → `push_event()` → `queue.Queue`
-(`lua_engine.py:54, 283`). All traffic is intra-process Python → Lua.
+✅ **PROVEN — no external networking.**
+
+| Module | Socket use | Bound to |
+|---|---|---|
+| `mock_proto.MockServer` | `socket.socket(AF_INET, SOCK_STREAM)` | **`127.0.0.1` only** (`HOST = "127.0.0.1"`) |
+
+The mock server is the *only* socket in the codebase. It exists to teach
+framing/dispatch/session state (`/Protocol` and `/Local Protocol` pages) and is
+covered by the test `test_server_binds_loopback_only`, which asserts the
+listener address is `127.0.0.1`. There is no outbound client except
+`mock_proto.MockClient`, which is only ever pointed at the local server.
+
+The "event bus" in `sim.py:139` is an in-process list of `Sandbox` objects;
+`emit()` → `push_event()` → `queue.Queue` (`lua_engine.py:54, 283`). All traffic
+is intra-process Python → Lua.
 
 ⚠️ **UNPROVEN** — that the packaged exe has no network at the OS level
 (e.g. a dependency doing its own I/O). I inspected imports, not the frozen

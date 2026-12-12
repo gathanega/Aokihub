@@ -20,6 +20,8 @@ produced from a **static, read-only** triage of the risky third-party
 | `aokihub/app.py` | Source for the aokihub desktop app (Python + Tkinter) |
 | `aokihub/items_dat.py` | Read-only decoder for Growtopia-style `items.dat` files |
 | `aokihub/items.dat` | Sample `items.dat` (format v27) used by the Items page |
+| `aokihub/mock_proto.py` | Loopback-only mock protocol (framing, dispatch, auth) |
+| `aokihub/proto_docs.py` | Protocol primer text (documentation, no client) |
 | `aokihub/sim.py` | Local grid simulation (arena, robots, A* pathfinding) |
 | `aokihub/lua_engine.py` | Sandboxed Lua runtime (lupa) for the Simulation/Workers/Scripts pages |
 | `aokihub/workers.py` | Local multi-worker job host |
@@ -60,6 +62,12 @@ produced from a **static, read-only** triage of the risky third-party
 ### Items
 ![Items](docs/screenshots/07-items.png)
 
+### Protocol primer
+![Protocol primer](docs/screenshots/08-protocol.png)
+
+### Local protocol (mock server)
+![Local Protocol](docs/screenshots/09-local-protocol.png)
+
 ---
 
 ## aokihub app
@@ -69,6 +77,8 @@ A benign, local planner:
 - **Dashboard** — status cards
 - **Catalog** — read-only browser for a local `pack.json`
 - **Items** — searchable, read-only browser for an `items.dat` file
+- **Protocol** — a primer on how game clients are layered (documentation only)
+- **Local Protocol** — a mock server on `127.0.0.1` for practising framing, dispatch and session state
 - **Planner** — Farm / Plant / Splice / Rotation tasks with local countdowns
 - **Simulation** — a local grid arena; robots move, path-find, place/punch tiles
 - **Workers** — local Lua job hosts, each with its own sandbox, status, progress and log
@@ -89,6 +99,38 @@ pathfinding), `place`, `punch`, `say`, `getInventory`, `itemCount`, `addItem`.
 There is **no networking, no game protocol and no credential handling** — it is a
 local scripting playground, not a bot. The simulation is a self-contained toy
 arena that scripts can drive.
+
+### Protocol pages (`mock_proto.py`)
+
+Two pages exist to teach how game clients are structured, **without any client
+to any game**:
+
+- **Protocol** — a written primer: transport, framing, dispatch, sessions, and
+  the automation layer bot authors add. Documentation only.
+- **Local Protocol** — a working mock server and client on `127.0.0.1`.
+
+The protocol is invented for this app. Its 6-byte header is `u32 length` +
+`u16 opcode`, and it exercises the parts that matter in real protocols: a
+length cap, opcode gating on session state, a per-session token, and bounded
+payload readers.
+
+```powershell
+python -m pytest tests -q     # 19 tests: sandbox + protocol
+```
+
+What it deliberately does **not** do:
+
+- no connection to Growtopia or any external host (the server binds
+  `127.0.0.1` and the tests assert that)
+- no real wire format, encryption, or endpoints
+- no game account, credential, or session handling
+
+The point is that framing, ordering, session state and error handling are
+protocol-independent. You can learn them here; you cannot get banned doing it.
+
+```
+aokihub → Start server → Connect → Ping (refused) → Login demo/demo → Say → Who
+```
 
 ### Items page (`items.dat`)
 
