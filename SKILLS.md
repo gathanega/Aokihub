@@ -43,6 +43,8 @@
 - Do not block the UI thread with `time.sleep`, `socket`, or Lua.
 - Do not leave a Lua worker parked after a one-shot script — set `one_shot`.
 - Do not re-add the Timers page (removed on request).
+- Do not bypass or auto-dismiss the startup license gate; keep the disclaimer +
+  MIT text visible before the Dashboard.
 - Do not commit build artifacts (`dist/`, `build/`, `*.spec`,
   `aokihub_state.json`, `scripts/out/`).
 

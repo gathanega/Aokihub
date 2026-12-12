@@ -52,6 +52,9 @@ header toggle.
 
 ## Screenshots
 
+### License gate (shown at launch)
+![License gate](docs/screenshots/00-license.png)
+
 ### Dashboard
 ![Dashboard](docs/screenshots/01-dashboard.png)
 
@@ -110,6 +113,9 @@ python -m pytest tests -q     # 49 tests: sandbox + protocol + fuzzer + auth
 
 ## The app
 
+- **License gate** — shown first on every launch: the safety disclaimer and the
+  full MIT License, with **I Agree — Continue** or **Quit**. The Dashboard opens
+  once accepted.
 - **Dashboard** — status cards + quick start
 - **Catalog** — read-only browser for a local `pack.json`
 - **Items** — searchable, read-only browser for an `items.dat` file

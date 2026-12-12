@@ -209,6 +209,36 @@ ITEMS_CANDIDATES = [
 
 RARITY_NAMES = {0: "Common", 1: "Uncommon", 2: "Rare", 3: "Legendary"}
 
+# Shown on the startup license gate, before the dashboard is revealed.
+LICENSE_DISCLAIMER = (
+    "aokihub is an original, offline, local-only learning tool. It does NOT\n"
+    "connect to any external host, does NOT control or automate any game, and\n"
+    "does NOT handle real credentials. The only network socket is a mock\n"
+    "server bound to 127.0.0.1."
+)
+
+LICENSE_TEXT = """MIT License
+
+Copyright (c) 2026 Gathan Ega Fyandhika
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE."""
+
 
 def fonts_available():
     """Return (ui_font, mono_font) actually present, with safe fallbacks."""
@@ -282,6 +312,76 @@ class AokiHub(tk.Tk):
         self.planner_running = False
 
         self._setup_style()
+        # The license gate is shown first; accepting it builds the real UI.
+        self._show_license_gate()
+
+    # --------------------------- license gate -------------------------------
+    def _show_license_gate(self):
+        """Render the startup license screen. `_accept_license()` opens the app."""
+        self.license_frame = tk.Frame(self, bg=BG)
+        self.license_frame.pack(fill="both", expand=True)
+
+        wrap = tk.Frame(self.license_frame, bg=BG)
+        wrap.pack(fill="both", expand=True, padx=40, pady=32)
+
+        head = tk.Frame(wrap, bg=BG)
+        head.pack(fill="x")
+        img = self._load_logo(40)
+        if img is not None:
+            self._license_logo = img  # keep a reference alive
+            tile = tk.Frame(head, bg=LOGO_TILE)
+            tile.pack(side="left")
+            tk.Label(tile, image=img, bg=LOGO_TILE, bd=0).pack(padx=11, pady=11)
+        title = tk.Frame(head, bg=BG)
+        title.pack(side="left", padx=(14, 0))
+        tk.Label(title, text="aokimarket · aokihub", bg=BG, fg=FG,
+                 font=ui(20, "bold")).pack(anchor="w")
+        tk.Label(title, text="License & Terms", bg=BG, fg=MUTED,
+                 font=ui(10)).pack(anchor="w")
+
+        # Disclaimer callout.
+        note = card(wrap)
+        note.pack(fill="x", pady=(18, 12))
+        tk.Label(note, text="Safety & usage disclaimer", bg=PANEL, fg=BRAND,
+                 font=ui(11, "bold")).pack(anchor="w", padx=16, pady=(12, 4))
+        tk.Label(note, text=LICENSE_DISCLAIMER, bg=PANEL, fg=MUTED, justify="left",
+                 font=ui(10)).pack(anchor="w", padx=16, pady=(0, 14))
+
+        # Scrollable MIT license body.
+        box = card(wrap)
+        box.pack(fill="both", expand=True)
+        tk.Label(box, text="MIT License", bg=PANEL, fg=FG,
+                 font=ui(12, "bold")).pack(anchor="w", padx=16, pady=(12, 4))
+        body = tk.Frame(box, bg=PANEL)
+        body.pack(fill="both", expand=True, padx=8, pady=(0, 12))
+        sb = ttk.Scrollbar(body, orient="vertical")
+        sb.pack(side="right", fill="y")
+        txt = tk.Text(body, bg=PANEL2, fg=FG, bd=0, wrap="word", height=12,
+                      font=mono(9), padx=12, pady=10, relief="flat",
+                      insertbackground=FG, yscrollcommand=sb.set)
+        txt.insert("1.0", LICENSE_TEXT)
+        txt.configure(state="disabled")
+        txt.pack(side="left", fill="both", expand=True)
+        sb.configure(command=txt.yview)
+
+        # Actions.
+        actions = tk.Frame(wrap, bg=BG)
+        actions.pack(fill="x", pady=(16, 0))
+        self._btn(actions, "I Agree — Continue", self._accept_license,
+                  accent=True).pack(side="right")
+        self._btn(actions, "Quit", self.destroy).pack(side="right", padx=(0, 8))
+        tk.Label(actions,
+                 text="aokihub is provided under the MIT License. By continuing you accept its terms.",
+                 bg=BG, fg=MUTED, font=ui(9)).pack(side="left")
+
+    def _accept_license(self):
+        """Dismiss the gate and start the app."""
+        try:
+            self.license_frame.destroy()
+        except Exception:
+            pass
+        self._widget_roles = [r for r in _widget_roles
+                              if r[0] is not self.license_frame]
         self._build_layout()
         self._load_notes()
         self._autodiscover_catalog()
@@ -331,7 +431,9 @@ class AokiHub(tk.Tk):
         # Re-render dynamic bits that blend colors themselves.
         if hasattr(self, "theme_btn"):
             self.theme_btn.configure(text=self._theme_label())
-        self._show_page(self._current_page)
+        # The license gate may still be showing; only the app body has pages.
+        if hasattr(self, "pages") and getattr(self, "_current_page", None) in self.pages:
+            self._show_page(self._current_page)
 
     def _theme_label(self):
         return "☾  Dark" if self._theme_name == "light" else "☀  Light"

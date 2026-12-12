@@ -77,6 +77,11 @@ detection/        # YARA rules; examples/ # detectors; tools/ # quarantine helpe
   Consolas if Plus Jakarta Sans / JetBrains Mono are absent).
 - The sidebar shows the **aokimarket logo** on a light tile (`assets/logo.png`).
 - The header has a **light/dark toggle** persisted in `aokihub_state.json`.
+- **Startup is gated by a license screen** (`_show_license_gate`): it shows the
+  safety disclaimer (`LICENSE_DISCLAIMER`) + the MIT text (`LICENSE_TEXT`), with
+  **I Agree — Continue** (`_accept_license`) or **Quit**. The app body
+  (`_build_layout`, pages, timers) is only built after acceptance, so
+  `_toggle_theme` must tolerate `self.pages` not existing yet.
 
 ## 6. Login Lab (P0 — must stay loopback-only)
 - States: `DISCONNECTED → CONNECTED → AUTHENTICATING → LOGGED_IN → IN_WORLD`.
