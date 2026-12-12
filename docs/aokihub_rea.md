@@ -90,6 +90,10 @@ covered by the test `test_server_binds_loopback_only`, which asserts the
 listener address is `127.0.0.1`. There is no outbound client except
 `mock_proto.MockClient`, which is only ever pointed at the local server.
 
+`fuzz.py` opens connections only to its own `MockServer` on `127.0.0.1`
+(asserted by `test_fuzzer_never_touches_a_real_host`); it sends malformed
+frames and asserts the server survives each one.
+
 The "event bus" in `sim.py:139` is an in-process list of `Sandbox` objects;
 `emit()` → `push_event()` → `queue.Queue` (`lua_engine.py:54, 283`). All traffic
 is intra-process Python → Lua.

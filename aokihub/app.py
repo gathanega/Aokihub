@@ -16,11 +16,13 @@ local protocol playground.
 import json
 import os
 import sys
+import threading
 import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 
 import items_dat
+import fuzz as proto_fuzz
 import mock_proto
 import proto_docs
 from lua_engine import HAVE_LUA, LUA_IMPL
@@ -64,6 +66,7 @@ ACCENT  = "#ff2d55"
 ACCENT2 = "#ff5c7a"
 OK      = "#31d07a"
 WARN    = "#ffb020"
+BAD     = "#ff4d4f"
 
 TASK_TYPES = ["Farm", "Plant", "Splice", "Rotation", "Harvest", "Other"]
 
@@ -184,6 +187,8 @@ class AokiHub(tk.Tk):
                             ("simulation", "Simulation"),
                             ("protocol", "Protocol"),
                             ("localproto", "Local Protocol"),
+                            ("fuzzer", "Fuzzer"),
+                            ("detection", "Detection"),
                             ("workers", "Workers"), ("scripts", "Scripts"),
                             ("notes", "Notes"), ("about", "About")]:
             b = tk.Button(side, text="  " + label, anchor="w", bd=0,
@@ -194,7 +199,7 @@ class AokiHub(tk.Tk):
             b.pack(fill="x", padx=10, pady=1)
             self.nav_buttons[name] = b
 
-        tk.Label(side, text="local only  •  loopback mock server  •  no game", bg=SIDEBAR,
+        tk.Label(side, text="local only  •  loopback lab  •  no game", bg=SIDEBAR,
                  fg="#55555f", font=("Segoe UI", 8)).pack(side="bottom",
                                                           pady=14)
 
@@ -210,6 +215,8 @@ class AokiHub(tk.Tk):
                               ("simulation", self._page_simulation),
                               ("protocol", self._page_protocol),
                               ("localproto", self._page_localproto),
+                              ("fuzzer", self._page_fuzzer),
+                              ("detection", self._page_detection),
                               ("workers", self._page_workers),
                               ("scripts", self._page_scripts),
                               ("notes", self._page_notes),
@@ -1046,6 +1053,166 @@ class AokiHub(tk.Tk):
                 self.proto_text.delete("1.0", "end")
                 self.proto_text.insert("1.0", text.strip())
                 self.proto_text.configure(state="disabled")
+                return
+
+    # ------------------------------- fuzzer ---------------------------------
+    def _page_fuzzer(self, f):
+        tk.Label(f, text="Fuzzer", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+        tk.Label(f, text="Throw malformed frames at a private loopback server — "
+                         "does it survive every one?",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                                                              pady=(2, 12))
+
+        bar = tk.Frame(f, bg=BG)
+        bar.pack(fill="x", pady=(0, 10))
+        self._btn(bar, "Run fuzz", self._fuzz_run, accent=True).pack(
+            side="left", padx=(0, 6))
+        self._btn(bar, "Clear", self._fuzz_clear).pack(side="left", padx=6)
+        self.fuzz_summary = tk.Label(bar, text="", bg=BG, fg=MUTED,
+                                     font=("Segoe UI Semibold", 10))
+        self.fuzz_summary.pack(side="left", padx=12)
+
+        cols = ("ok", "category", "name", "outcome", "detail")
+        heads = ("", "Category", "Case", "Behaviour", "Detail")
+        widths = (60, 110, 320, 100, 420)
+        wrap = tk.Frame(f, bg=BG)
+        wrap.pack(fill="both", expand=True)
+        style = ttk.Style()
+        row_height = int(20 * max(1.0, float(self.tk.call("tk", "scaling"))))
+        style.configure("Fuzz.Treeview", rowheight=row_height,
+                        background=PANEL, fieldbackground=PANEL, foreground=FG)
+        style.configure("Fuzz.Treeview.Heading", background=PANEL2,
+                        foreground=FG)
+        self.fuzz_tree = ttk.Treeview(wrap, columns=cols, show="headings",
+                                      height=11, style="Fuzz.Treeview")
+        for col, head, width in zip(cols, heads, widths):
+            self.fuzz_tree.heading(col, text=head)
+            self.fuzz_tree.column(col, width=width, minwidth=width,
+                                  anchor="w" if col in ("name", "detail")
+                                  else "center",
+                                  stretch=col in ("name", "detail"))
+        self.fuzz_tree.tag_configure("bad", foreground=BAD)
+        self.fuzz_tree.tag_configure("good", foreground=OK)
+        vs = ttk.Scrollbar(wrap, orient="vertical",
+                           command=self.fuzz_tree.yview)
+        self.fuzz_tree.configure(yscrollcommand=vs.set)
+        self.fuzz_tree.pack(side="left", fill="both", expand=True)
+        vs.pack(side="right", fill="y")
+        self.fuzz_log = tk.Text(f, height=4, bg=PANEL, fg=MUTED, bd=0,
+                                font=("Consolas", 9), wrap="word",
+                                highlightbackground=BORDER,
+                                highlightthickness=1, state="disabled")
+        self.fuzz_log.pack(fill="x", pady=(10, 0))
+
+    def _fuzz_clear(self):
+        for item in self.fuzz_tree.get_children():
+            self.fuzz_tree.delete(item)
+        self.fuzz_log.configure(state="normal")
+        self.fuzz_log.delete("1.0", "end")
+        self.fuzz_log.configure(state="disabled")
+        self.fuzz_summary.configure(text="")
+
+    def _fuzz_run(self):
+        """Run the suite on a worker thread; marshal results back to Tk."""
+        self._fuzz_clear()
+        self.fuzz_summary.configure(text="running...", fg=MUTED)
+        self._fuzz_results = None
+
+        def work():
+            lines = []
+            results, alive = proto_fuzz.run_all(log=lines.append)
+            self._fuzz_results = (results, alive, lines)
+
+        threading.Thread(target=work, daemon=True).start()
+        self.after(120, self._fuzz_poll)
+
+    def _fuzz_poll(self):
+        if self._fuzz_results is None:
+            self.after(120, self._fuzz_poll)
+            return
+        results, alive, lines = self._fuzz_results
+        self._fuzz_results = None
+        passed = 0
+        for r in results:
+            if r.ok:
+                passed += 1
+            self.fuzz_tree.insert("", "end", tags=("good" if r.ok else "bad",),
+                                  values=("PASS" if r.ok else "FAIL",
+                                          r.category, r.name, r.outcome,
+                                          r.detail))
+        self.fuzz_log.configure(state="normal")
+        self.fuzz_log.insert("1.0", "\n".join(l for l in lines if l))
+        self.fuzz_log.configure(state="disabled")
+        ok = passed == len(results) and alive
+        self.fuzz_summary.configure(
+            text="%d/%d behaved · server alive: %s" % (passed, len(results),
+                                                       "yes" if alive else "NO"),
+            fg=OK if ok else BAD)
+
+    # ------------------------------ detection -------------------------------
+    def _page_detection(self, f):
+        tk.Label(f, text="Detection", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+        tk.Label(f, text="How third-party clients are actually identified — "
+                         "the defensive counterpart",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                                                              pady=(2, 12))
+
+        body = tk.Frame(f, bg=BG)
+        body.pack(fill="both", expand=True)
+
+        left = tk.Frame(body, bg=BG)
+        left.pack(side="left", fill="y", padx=(0, 12))
+        self.detect_tabs = {}
+        sections = ([("Intro", "Detection vs blocking", proto_docs.DETECTION_INTRO)]
+                    + [(title, title, text)
+                       for title, text in proto_docs.DETECTION_SIGNALS]
+                    + [("Playbook", "An honest playbook",
+                        proto_docs.DETECTION_PLAYBOOK),
+                       ("Ethics", "Where the line sits",
+                        proto_docs.DETECTION_ETHICS)])
+        for key, label, _text in sections:
+            b = tk.Button(left, text="  " + label, anchor="w", bd=0,
+                          bg=SIDEBAR, fg=MUTED, activebackground=PANEL2,
+                          activeforeground=FG, font=("Segoe UI", 10),
+                          padx=10, pady=8, cursor="hand2",
+                          command=lambda k=key: self._detect_show(k))
+            b.pack(fill="x", pady=1)
+            self.detect_tabs[key] = b
+
+        right = tk.Frame(body, bg=BG)
+        right.pack(side="left", fill="both", expand=True)
+        self.detect_title = tk.Label(right, text="", bg=BG, fg=ACCENT,
+                                     font=("Segoe UI Semibold", 14),
+                                     anchor="w")
+        self.detect_title.pack(anchor="w", pady=(0, 8))
+        wrap = tk.Frame(right, bg=BG)
+        wrap.pack(fill="both", expand=True)
+        self.detect_text = tk.Text(wrap, bg=PANEL, fg=FG, bd=0,
+                                   font=("Consolas", 10), wrap="word",
+                                   highlightbackground=BORDER,
+                                   highlightthickness=1, padx=14, pady=12)
+        vs = ttk.Scrollbar(wrap, orient="vertical",
+                           command=self.detect_text.yview)
+        self.detect_text.configure(yscrollcommand=vs.set, state="disabled")
+        self.detect_text.pack(side="left", fill="both", expand=True)
+        vs.pack(side="right", fill="y")
+
+        self._detect_sections = sections
+        self._detect_show(sections[0][0])
+
+    def _detect_show(self, key):
+        for k, b in self.detect_tabs.items():
+            b.configure(bg=PANEL if k == key else SIDEBAR,
+                        fg=FG if k == key else MUTED)
+        for k, label, text in self._detect_sections:
+            if k == key:
+                self.detect_title.configure(text=label)
+                self.detect_text.configure(state="normal")
+                self.detect_text.delete("1.0", "end")
+                self.detect_text.insert("1.0", text.strip())
+                self.detect_text.configure(state="disabled")
                 return
 
     # --------------------------- local protocol -----------------------------

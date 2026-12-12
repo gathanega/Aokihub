@@ -21,6 +21,7 @@ produced from a **static, read-only** triage of the risky third-party
 | `aokihub/items_dat.py` | Read-only decoder for Growtopia-style `items.dat` files |
 | `aokihub/items.dat` | Sample `items.dat` (format v27) used by the Items page |
 | `aokihub/mock_proto.py` | Loopback-only mock protocol (framing, dispatch, auth) |
+| `aokihub/fuzz.py` | Malformed-frame fuzzer for the mock server |
 | `aokihub/proto_docs.py` | Protocol primer text (documentation, no client) |
 | `aokihub/sim.py` | Local grid simulation (arena, robots, A* pathfinding) |
 | `aokihub/lua_engine.py` | Sandboxed Lua runtime (lupa) for the Simulation/Workers/Scripts pages |
@@ -68,6 +69,12 @@ produced from a **static, read-only** triage of the risky third-party
 ### Local protocol (mock server)
 ![Local Protocol](docs/screenshots/09-local-protocol.png)
 
+### Fuzzer
+![Fuzzer](docs/screenshots/10-fuzzer.png)
+
+### Detection
+![Detection](docs/screenshots/11-detection.png)
+
 ---
 
 ## aokihub app
@@ -102,12 +109,18 @@ arena that scripts can drive.
 
 ### Protocol pages (`mock_proto.py`)
 
-Two pages exist to teach how game clients are structured, **without any client
-to any game**:
+Four pages exist to teach how game clients are structured — and how they are
+detected — **without any client to any game**:
 
 - **Protocol** — a written primer: transport, framing, dispatch, sessions, and
   the automation layer bot authors add. Documentation only.
 - **Local Protocol** — a working mock server and client on `127.0.0.1`.
+- **Fuzzer** — throws ~18 malformed frames at a private server and asserts it
+  survives every one: absurd length prefixes, unknown opcodes, truncated
+  payloads, string lengths that overrun, and desynced streams.
+- **Detection** — the defensive counterpart: timing regularity, impossible
+  input, behavioural invariants, static structure, and an honest playbook
+  (measure a false-positive rate or don't deploy).
 
 The protocol is invented for this app. Its 6-byte header is `u32 length` +
 `u16 opcode`, and it exercises the parts that matter in real protocols: a
@@ -115,7 +128,8 @@ length cap, opcode gating on session state, a per-session token, and bounded
 payload readers.
 
 ```powershell
-python -m pytest tests -q     # 19 tests: sandbox + protocol
+python -m pytest tests -q     # 24 tests: sandbox + protocol + fuzzer
+python aokihub/fuzz.py        # standalone fuzz run
 ```
 
 What it deliberately does **not** do:
