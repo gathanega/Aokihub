@@ -16,6 +16,9 @@ produced from a **static, read-only** triage of the risky third-party
 |---|---|
 | `releases/aokihub.exe` | Standalone Windows build (no Python required) |
 | `aokihub/app.py` | Source for the aokihub desktop app (Python + Tkinter) |
+| `aokihub/lua_engine.py` | Sandboxed Lua runtime (lupa) for the Workers/Scripts pages |
+| `aokihub/workers.py` | Local multi-worker job host |
+| `aokihub/scripts/` | Sample Lua scripts |
 | `aokihub/pack.json` | Sample catalog read by the app |
 | `aokihub/run_aokihub.bat` | Run from source |
 | `aokihub/build_exe.ps1` | Rebuild the `.exe` with PyInstaller |
@@ -35,8 +38,16 @@ A benign, local planner:
 - **Dashboard** — status cards
 - **Catalog** — read-only browser for a local `pack.json`
 - **Planner** — Farm / Plant / Splice / Rotation tasks with local countdowns
+- **Workers** — local Lua job hosts, each with its own sandbox, status, progress and log
+- **Scripts** — write, save and run sandboxed Lua from the `scripts/` folder
 - **Timers** — countdown timer
 - **Notes** — saved locally
+
+The **Workers/Scripts** pages embed a real **Lua 5.5** runtime (`lupa`) with a
+safe, local-only API: `print`, `log`, `sleep`, `now`, `after`, `every`,
+`stopTimer`, `file.read/write` (confined to `scripts/`), and a `worker` table.
+There is **no networking, no game binding and no credential handling** — it is a
+local scripting playground, not a bot.
 
 ### Run the prebuilt app
 Download `releases/aokihub.exe` and run it. No install needed.

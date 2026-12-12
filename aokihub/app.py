@@ -15,8 +15,12 @@ browser, a local task planner with countdowns, a countdown timer, and notes.
 import json
 import os
 import sys
+import time
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, simpledialog
+
+from lua_engine import HAVE_LUA, LUA_IMPL
+from workers import WorkerManager
 
 if getattr(sys, "frozen", False):
     APP_DIR = os.path.dirname(sys.executable)
@@ -82,6 +86,15 @@ class AokiHub(tk.Tk):
         self.packs = []
         self.catalog_path = self.state.get("last_catalog", "")
 
+        self.scripts_dir = os.path.join(APP_DIR, "scripts")
+        os.makedirs(self.scripts_dir, exist_ok=True)
+        self.manager = WorkerManager(self.scripts_dir)
+        self.worker_logs = {}
+        self.selected_worker = None
+        self.current_script = None
+        if not self.manager.all():
+            self.manager.add("worker1")
+
         self.planner_running = False
 
         self._timer_total = 0
@@ -95,6 +108,7 @@ class AokiHub(tk.Tk):
         self._autodiscover_catalog()
         self._show_page("dashboard")
         self.after(1000, self._tick)
+        self.after(500, self._poll_workers)
 
     # ----------------------------- styling ----------------------------------
     def _setup_style(self):
@@ -145,6 +159,7 @@ class AokiHub(tk.Tk):
         self.nav_buttons = {}
         for name, label in [("dashboard", "Dashboard"), ("catalog", "Catalog"),
                             ("planner", "Planner"), ("timers", "Timers"),
+                            ("workers", "Workers"), ("scripts", "Scripts"),
                             ("notes", "Notes"), ("about", "About")]:
             b = tk.Button(side, text="  " + label, anchor="w", bd=0,
                           bg=SIDEBAR, fg=MUTED, activebackground=PANEL2,
@@ -166,6 +181,8 @@ class AokiHub(tk.Tk):
                               ("catalog", self._page_catalog),
                               ("planner", self._page_planner),
                               ("timers", self._page_timers),
+                              ("workers", self._page_workers),
+                              ("scripts", self._page_scripts),
                               ("notes", self._page_notes),
                               ("about", self._page_about)]:
             f = tk.Frame(self.main, bg=BG)
@@ -278,6 +295,8 @@ class AokiHub(tk.Tk):
         for line in [
             "• Catalog — load a pack.json to browse item packs (read-only).",
             "• Planner — add Farm / Plant / Splice / Rotation tasks with local countdowns.",
+            "• Workers — local Lua job hosts, each with its own sandbox and log.",
+            "• Scripts — write and run sandboxed Lua from the scripts folder.",
             "• Timers — a simple countdown timer.",
             "• Notes — scratch pad saved next to the app.",
         ]:
@@ -612,6 +631,312 @@ class AokiHub(tk.Tk):
         )
         tk.Label(c, text=text, bg=PANEL, fg=MUTED, justify="left",
                  font=("Segoe UI", 10)).pack(anchor="w", padx=18, pady=18)
+
+    # ---------------------------- workers -----------------------------------
+    def _list_scripts(self):
+        try:
+            return sorted(n for n in os.listdir(self.scripts_dir)
+                          if n.lower().endswith(".lua"))
+        except Exception:
+            return []
+
+    def _refresh_script_choices(self):
+        names = self._list_scripts()
+        if hasattr(self, "w_script_combo"):
+            self.w_script_combo["values"] = names
+            if names and not self.w_script_combo.get():
+                self.w_script_combo.current(0)
+        if hasattr(self, "script_list"):
+            self.script_list.delete(0, "end")
+            for n in names:
+                self.script_list.insert("end", n)
+
+    def _refresh_worker_choices(self):
+        if hasattr(self, "run_worker_combo"):
+            names = self.manager.names()
+            self.run_worker_combo["values"] = names
+            if names and not self.run_worker_combo.get():
+                self.run_worker_combo.current(0)
+
+    def _selected_worker_name(self):
+        if not hasattr(self, "worker_tree"):
+            return None
+        sel = self.worker_tree.selection()
+        if not sel:
+            return None
+        return self.worker_tree.item(sel[0], "values")[0]
+
+    def _on_worker_select(self):
+        self.selected_worker = self._selected_worker_name()
+        self._render_worker_log()
+
+    def _page_workers(self, f):
+        tk.Label(f, text="Workers", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+        tk.Label(f, text="Local Lua job hosts — own sandbox, own thread, no network",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                                                              pady=(2, 14))
+
+        bar = tk.Frame(f, bg=BG)
+        bar.pack(fill="x", pady=(0, 8))
+        self._btn(bar, "Add worker", self._add_worker).pack(side="left", padx=(0, 6))
+        self._btn(bar, "Remove", self._remove_worker).pack(side="left", padx=6)
+        tk.Label(bar, text="Script", bg=BG, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(16, 4))
+        self.w_script_combo = ttk.Combobox(bar, state="readonly", width=24)
+        self.w_script_combo.pack(side="left", padx=4)
+        self._btn(bar, "Start", self._start_worker, accent=True).pack(side="left", padx=6)
+        self._btn(bar, "Stop", self._stop_worker).pack(side="left", padx=6)
+
+        wrap = tk.Frame(f, bg=BG)
+        wrap.pack(fill="x")
+        cols = ("name", "status", "script", "progress", "uptime")
+        self.worker_tree = ttk.Treeview(wrap, columns=cols, show="headings", height=6)
+        for c, t, w in [("name", "Worker", 150), ("status", "Status", 100),
+                        ("script", "Script", 260), ("progress", "Progress", 90),
+                        ("uptime", "Uptime (s)", 90)]:
+            self.worker_tree.heading(c, text=t)
+            self.worker_tree.column(c, width=w, anchor="w")
+        self.worker_tree.pack(side="left", fill="x", expand=True)
+        self.worker_tree.bind("<<TreeviewSelect>>", lambda e: self._on_worker_select())
+
+        tk.Label(f, text="Log (selected worker)", bg=BG, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(anchor="w", pady=(10, 2))
+        self.worker_log = tk.Text(f, height=10, bg=PANEL, fg=FG, bd=0,
+                                  insertbackground=FG, font=("Consolas", 9),
+                                  highlightbackground=BORDER, highlightthickness=1)
+        self.worker_log.pack(fill="both", expand=True)
+        self.worker_log.configure(state="disabled")
+
+        self._refresh_script_choices()
+        self._refresh_worker_choices()
+        self._refresh_worker_tree()
+
+    def _add_worker(self):
+        name = simpledialog.askstring("aokihub", "Worker name:", parent=self)
+        w = self.manager.add(name)
+        self.worker_logs.setdefault(w.name, [])
+        self._refresh_worker_tree()
+        self._refresh_worker_choices()
+
+    def _remove_worker(self):
+        name = self._selected_worker_name()
+        if not name:
+            return
+        self.manager.remove(name)
+        self.worker_logs.pop(name, None)
+        self.selected_worker = None
+        self._refresh_worker_tree()
+        self._refresh_worker_choices()
+        self._render_worker_log()
+
+    def _start_worker(self):
+        name = self._selected_worker_name()
+        if not name:
+            messagebox.showinfo("aokihub", "Select a worker first.")
+            return
+        script = self.w_script_combo.get().strip()
+        if not script:
+            messagebox.showinfo("aokihub", "Choose a script (see the Scripts page).")
+            return
+        path = os.path.join(self.scripts_dir, script)
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                code = fh.read()
+        except Exception as exc:
+            messagebox.showerror("aokihub", "Cannot read script:\n%s" % exc)
+            return
+        worker = self.manager.get(name)
+        ok, why = worker.start(code, script)
+        if not ok:
+            messagebox.showinfo("aokihub", why)
+        self.selected_worker = name
+        self._refresh_worker_tree()
+
+    def _stop_worker(self):
+        name = self._selected_worker_name()
+        if name:
+            w = self.manager.get(name)
+            if w:
+                w.stop()
+
+    def _refresh_worker_tree(self):
+        if not hasattr(self, "worker_tree"):
+            return
+        target = self.selected_worker
+        for i in self.worker_tree.get_children():
+            self.worker_tree.delete(i)
+        for w in self.manager.all():
+            self.worker_tree.insert("", "end", values=(
+                w.name, w.status, w.script or "-", "%d%%" % w.progress, w.uptime()))
+        if target:
+            for i in self.worker_tree.get_children():
+                if self.worker_tree.item(i, "values")[0] == target:
+                    self.worker_tree.selection_set(i)
+                    break
+
+    def _render_worker_log(self):
+        if not hasattr(self, "worker_log"):
+            return
+        self.worker_log.configure(state="normal")
+        self.worker_log.delete("1.0", "end")
+        if self.selected_worker:
+            for ts, level, msg in self.worker_logs.get(self.selected_worker, []):
+                self.worker_log.insert(
+                    "end", "%s [%-5s] %s\n" % (time.strftime("%H:%M:%S", time.localtime(ts)), level, msg))
+            self.worker_log.see("end")
+        self.worker_log.configure(state="disabled")
+
+    def _poll_workers(self):
+        for w in self.manager.all():
+            lines = w.drain_logs()
+            if lines:
+                buf = self.worker_logs.setdefault(w.name, [])
+                buf.extend(lines)
+                del buf[:-500]
+        self._refresh_worker_tree()
+        self._render_worker_log()
+        self.after(500, self._poll_workers)
+
+    # ---------------------------- scripts -----------------------------------
+    def _page_scripts(self, f):
+        tk.Label(f, text="Scripts", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+        tk.Label(f, text="Lua files in the scripts folder — sandboxed, local only",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                                                              pady=(2, 4))
+        tk.Label(f, text="Available globals: print, log, sleep, now, after, every, "
+                         "stopTimer, file.read/write, worker.*", bg=BG, fg="#5f5f6a",
+                 font=("Segoe UI", 8)).pack(anchor="w", pady=(0, 12))
+
+        body = tk.Frame(f, bg=BG)
+        body.pack(fill="both", expand=True)
+
+        left = tk.Frame(body, bg=BG)
+        left.pack(side="left", fill="y")
+        self.script_list = tk.Listbox(left, bg=PANEL, fg=FG, bd=0, width=26,
+                                      highlightbackground=BORDER, highlightthickness=1,
+                                      selectbackground=ACCENT, activestyle="none")
+        self.script_list.pack(fill="y", expand=True)
+        self.script_list.bind("<<ListboxSelect>>", lambda e: self._script_open())
+        lbtns = tk.Frame(left, bg=BG)
+        lbtns.pack(fill="x", pady=6)
+        self._btn(lbtns, "New", self._script_new).pack(side="left", padx=(0, 4))
+        self._btn(lbtns, "Delete", self._script_delete).pack(side="left", padx=4)
+
+        right = tk.Frame(body, bg=BG)
+        right.pack(side="left", fill="both", expand=True, padx=(12, 0))
+        rbar = tk.Frame(right, bg=BG)
+        rbar.pack(fill="x", pady=(0, 6))
+        self._btn(rbar, "Save", self._script_save, accent=True).pack(side="left", padx=(0, 6))
+        self._btn(rbar, "Reload", self._script_open).pack(side="left", padx=6)
+        tk.Label(rbar, text="Run on", bg=BG, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(16, 4))
+        self.run_worker_combo = ttk.Combobox(rbar, state="readonly", width=18)
+        self.run_worker_combo.pack(side="left", padx=4)
+        self._btn(rbar, "Run", self._script_run).pack(side="left", padx=6)
+
+        self.script_editor = tk.Text(right, bg=PANEL, fg=FG, bd=0,
+                                     insertbackground=FG, font=("Consolas", 10),
+                                     wrap="none", highlightbackground=BORDER,
+                                     highlightthickness=1)
+        self.script_editor.pack(fill="both", expand=True)
+
+        self._refresh_script_choices()
+        self._refresh_worker_choices()
+
+    def _script_load_name(self, name):
+        path = os.path.join(self.scripts_dir, name)
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                code = fh.read()
+        except Exception as exc:
+            messagebox.showerror("aokihub", "Cannot open:\n%s" % exc)
+            return
+        self.script_editor.delete("1.0", "end")
+        self.script_editor.insert("1.0", code)
+        self.current_script = name
+
+    def _script_open(self):
+        sel = self.script_list.curselection()
+        if not sel:
+            return
+        self._script_load_name(self.script_list.get(sel[0]))
+
+    def _script_new(self):
+        name = simpledialog.askstring("aokihub", "New script name:", parent=self,
+                                      initialvalue="my_script.lua")
+        if not name:
+            return
+        if not name.lower().endswith(".lua"):
+            name += ".lua"
+        path = os.path.join(self.scripts_dir, name)
+        if os.path.exists(path):
+            messagebox.showinfo("aokihub", "That script already exists.")
+            return
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write('-- %s\nprint("hello from " .. worker.name)\n' % name)
+        self._refresh_script_choices()
+        self._script_load_name(name)
+
+    def _script_save(self):
+        name = self.current_script
+        if not name:
+            sel = self.script_list.curselection()
+            if sel:
+                name = self.script_list.get(sel[0])
+        if not name:
+            messagebox.showinfo("aokihub", "Select or create a script first.")
+            return
+        try:
+            with open(os.path.join(self.scripts_dir, name), "w", encoding="utf-8") as fh:
+                fh.write(self.script_editor.get("1.0", "end-1c"))
+            messagebox.showinfo("aokihub", "Saved %s" % name)
+        except Exception as exc:
+            messagebox.showerror("aokihub", "Save failed:\n%s" % exc)
+
+    def _script_delete(self):
+        sel = self.script_list.curselection()
+        if not sel:
+            return
+        name = self.script_list.get(sel[0])
+        if not messagebox.askyesno("aokihub", "Delete %s?" % name):
+            return
+        try:
+            os.remove(os.path.join(self.scripts_dir, name))
+        except Exception as exc:
+            messagebox.showerror("aokihub", "Delete failed:\n%s" % exc)
+        if self.current_script == name:
+            self.current_script = None
+            self.script_editor.delete("1.0", "end")
+        self._refresh_script_choices()
+
+    def _script_run(self):
+        name = self.current_script
+        if not name:
+            sel = self.script_list.curselection()
+            if sel:
+                name = self.script_list.get(sel[0])
+        wname = self.run_worker_combo.get()
+        if not name or not wname:
+            messagebox.showinfo("aokihub", "Pick a script and a worker.")
+            return
+        try:
+            with open(os.path.join(self.scripts_dir, name), "r", encoding="utf-8") as fh:
+                code = fh.read()
+        except Exception as exc:
+            messagebox.showerror("aokihub", "Cannot read script:\n%s" % exc)
+            return
+        worker = self.manager.get(wname)
+        if not worker:
+            return
+        ok, why = worker.start(code, name)
+        if not ok:
+            messagebox.showinfo("aokihub", why)
+        else:
+            self.selected_worker = wname
+            self._show_page("workers")
+        self._refresh_worker_tree()
 
     # ---------------------------- utilities ---------------------------------
     def _btn(self, parent, text, cmd, accent=False):

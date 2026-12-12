@@ -24,6 +24,7 @@ Write-Host '[aokihub] building aokihub.exe ...' -ForegroundColor Cyan
 python -m PyInstaller --noconfirm --clean --onefile --windowed `
     --name aokihub `
     --add-data "pack.json;." `
+    --collect-all lupa `
     app.py
 
 Write-Host ''
