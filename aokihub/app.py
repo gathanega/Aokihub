@@ -20,6 +20,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 
 from lua_engine import HAVE_LUA, LUA_IMPL
+from sim import Simulation
 from workers import WorkerManager
 
 if getattr(sys, "frozen", False):
@@ -88,7 +89,8 @@ class AokiHub(tk.Tk):
 
         self.scripts_dir = os.path.join(APP_DIR, "scripts")
         os.makedirs(self.scripts_dir, exist_ok=True)
-        self.manager = WorkerManager(self.scripts_dir)
+        self.sim = Simulation()
+        self.manager = WorkerManager(self.scripts_dir, self.sim)
         self.worker_logs = {}
         self.selected_worker = None
         self.current_script = None
@@ -159,6 +161,7 @@ class AokiHub(tk.Tk):
         self.nav_buttons = {}
         for name, label in [("dashboard", "Dashboard"), ("catalog", "Catalog"),
                             ("planner", "Planner"), ("timers", "Timers"),
+                            ("simulation", "Simulation"),
                             ("workers", "Workers"), ("scripts", "Scripts"),
                             ("notes", "Notes"), ("about", "About")]:
             b = tk.Button(side, text="  " + label, anchor="w", bd=0,
@@ -181,6 +184,7 @@ class AokiHub(tk.Tk):
                               ("catalog", self._page_catalog),
                               ("planner", self._page_planner),
                               ("timers", self._page_timers),
+                              ("simulation", self._page_simulation),
                               ("workers", self._page_workers),
                               ("scripts", self._page_scripts),
                               ("notes", self._page_notes),
@@ -632,6 +636,102 @@ class AokiHub(tk.Tk):
         tk.Label(c, text=text, bg=PANEL, fg=MUTED, justify="left",
                  font=("Segoe UI", 10)).pack(anchor="w", padx=18, pady=18)
 
+    # --------------------------- simulation ---------------------------------
+    def _page_simulation(self, f):
+        tk.Label(f, text="Simulation", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+        tk.Label(f, text="A local grid arena for the Lua sandbox — no game, no network",
+                 bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(anchor="w",
+                                                              pady=(2, 14))
+
+        bar = tk.Frame(f, bg=BG)
+        bar.pack(fill="x", pady=(0, 10))
+        tk.Label(bar, text="Script", bg=BG, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(0, 4))
+        self.sim_script = ttk.Combobox(bar, state="readonly", width=20)
+        self.sim_script.pack(side="left", padx=4)
+        tk.Label(bar, text="Run on", bg=BG, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(12, 4))
+        self.sim_worker = ttk.Combobox(bar, state="readonly", width=16)
+        self.sim_worker.pack(side="left", padx=4)
+        self._btn(bar, "Run", self._sim_run, accent=True).pack(side="left", padx=6)
+        self._btn(bar, "Stop", self._sim_stop).pack(side="left", padx=6)
+        self._btn(bar, "Clear arena", self._sim_clear).pack(side="left", padx=6)
+
+        self.sim_canvas = tk.Canvas(f, bg="#0d0d10", highlightbackground=BORDER,
+                                    highlightthickness=1, bd=0)
+        self.sim_canvas.pack(anchor="w")
+        self.sim_info = tk.Label(f, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9))
+        self.sim_info.pack(anchor="w", pady=(8, 0))
+
+        self._refresh_script_choices()
+        self._refresh_worker_choices()
+        self._render_simulation()
+
+    def _sim_run(self):
+        name = self.sim_script.get().strip()
+        wname = self.sim_worker.get().strip()
+        if not name or not wname:
+            messagebox.showinfo("aokihub", "Pick a script and a worker.")
+            return
+        try:
+            with open(os.path.join(self.scripts_dir, name), "r", encoding="utf-8") as fh:
+                code = fh.read()
+        except Exception as exc:
+            messagebox.showerror("aokihub", "Cannot read script:\n%s" % exc)
+            return
+        worker = self.manager.get(wname)
+        if not worker:
+            return
+        ok, why = worker.start(code, name)
+        if not ok:
+            messagebox.showinfo("aokihub", why)
+        self.selected_worker = wname
+        self._refresh_worker_tree()
+
+    def _sim_stop(self):
+        wname = self.sim_worker.get().strip()
+        worker = self.manager.get(wname) if wname else None
+        if worker:
+            worker.stop()
+
+    def _sim_clear(self):
+        self.sim.arena.clear()
+        self._render_simulation()
+
+    def _render_simulation(self):
+        if not hasattr(self, "sim_canvas"):
+            return
+        canvas = self.sim_canvas
+        canvas.delete("all")
+        arena = self.sim.arena
+        cell = 28
+        w, h = arena.width * cell, arena.height * cell
+        if int(canvas["width"]) != w or int(canvas["height"]) != h:
+            canvas.configure(width=w, height=h)
+        for y in range(arena.height):
+            for x in range(arena.width):
+                x0, y0 = x * cell, y * cell
+                fill = "#131317"
+                tile = arena.get(x, y)
+                if tile and tile.fg:
+                    fill = "#3a2f5a"
+                elif tile and tile.bg:
+                    fill = "#213040"
+                canvas.create_rectangle(x0, y0, x0 + cell, y0 + cell,
+                                        fill=fill, outline="#1b1b21")
+        palette = ["#ff2d55", "#31d07a", "#4aa3ff", "#ffb020", "#b06bff", "#00d4d4"]
+        for i, robot in enumerate(self.sim.robots.values()):
+            x0, y0 = robot.x * cell, robot.y * cell
+            col = palette[i % len(palette)]
+            canvas.create_oval(x0 + 4, y0 + 4, x0 + cell - 4, y0 + cell - 4,
+                               fill=col, outline="")
+            canvas.create_text(x0 + cell / 2, y0 + cell / 2, text=robot.name[:2],
+                               fill="#0a0a0c", font=("Segoe UI", 8, "bold"))
+        if hasattr(self, "sim_info"):
+            self.sim_info.configure(text="arena %dx%d  •  robots: %d" % (
+                arena.width, arena.height, len(self.sim.robots)))
+
     # ---------------------------- workers -----------------------------------
     def _list_scripts(self):
         try:
@@ -646,17 +746,25 @@ class AokiHub(tk.Tk):
             self.w_script_combo["values"] = names
             if names and not self.w_script_combo.get():
                 self.w_script_combo.current(0)
+        if hasattr(self, "sim_script"):
+            self.sim_script["values"] = names
+            if names and not self.sim_script.get():
+                self.sim_script.current(0)
         if hasattr(self, "script_list"):
             self.script_list.delete(0, "end")
             for n in names:
                 self.script_list.insert("end", n)
 
     def _refresh_worker_choices(self):
+        names = self.manager.names()
         if hasattr(self, "run_worker_combo"):
-            names = self.manager.names()
             self.run_worker_combo["values"] = names
             if names and not self.run_worker_combo.get():
                 self.run_worker_combo.current(0)
+        if hasattr(self, "sim_worker"):
+            self.sim_worker["values"] = names
+            if names and not self.sim_worker.get():
+                self.sim_worker.current(0)
 
     def _selected_worker_name(self):
         if not hasattr(self, "worker_tree"):
@@ -796,6 +904,7 @@ class AokiHub(tk.Tk):
                 del buf[:-500]
         self._refresh_worker_tree()
         self._render_worker_log()
+        self._render_simulation()
         self.after(500, self._poll_workers)
 
     # ---------------------------- scripts -----------------------------------

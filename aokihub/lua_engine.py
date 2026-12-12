@@ -1,15 +1,18 @@
 """
 aokihub Lua sandbox engine.
 
-A *safe, local* Lua runtime for aokihub. It exposes a small set of
-side-effect-free or local-only globals (print/log/sleep/now/timers/file I/O
-confined to the scripts folder). There is deliberately NO networking, NO game
-bindings, and NO credential handling.
+A *safe, local* Lua runtime for aokihub. Globals are either side-effect-free or
+local-only: print/log/sleep/now/timers, file I/O confined to the scripts folder,
+and (optionally) a local grid-simulation API (see sim.py).
+
+There is deliberately NO networking, NO game protocol, and NO credential
+handling.
 
 Runtime: Lua 5.4/5.5 via `lupa`.
 """
 
 import os
+import queue
 import time
 
 try:
@@ -21,9 +24,8 @@ except Exception:  # pragma: no cover - lupa optional
     HAVE_LUA = False
     LUA_IMPL = "unavailable"
 
-APP_VERSION = "aokihub 1.0.0"
+APP_VERSION = "aokihub 1.1.0"
 
-# Globals removed for sandboxing
 _BLOCKED_GLOBALS = (
     "io", "os", "package", "require", "dofile", "load", "loadstring",
     "debug", "python", "lupa",
@@ -35,19 +37,25 @@ class LuaStop(Exception):
 
 
 class Sandbox:
-    """One isolated Lua state bound to one worker."""
+    """One isolated Lua state bound to one worker (and optionally one robot)."""
 
-    def __init__(self, worker, scripts_dir, log_fn):
+    def __init__(self, worker, scripts_dir, log_fn, simulation=None, robot=None):
         if not HAVE_LUA:
             raise RuntimeError("Lua runtime unavailable (pip install lupa)")
         self.worker = worker
         self.scripts_dir = os.path.abspath(scripts_dir)
         self.log_fn = log_fn
+        self.simulation = simulation
+        self.robot = robot
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self._timers = {}
         self._next_timer = 1
         self._t0 = time.monotonic()
+        self._eventq = queue.Queue()
+        self._listeners = {}
         self._install()
+        if self.simulation is not None:
+            self.simulation.subscribe(self)
 
     # ----------------------------- setup ---------------------------------
     def _install(self):
@@ -62,7 +70,8 @@ class Sandbox:
         g.aokihubVersion = lambda: APP_VERSION
         g.worker = self._worker_table()
         g.file = self._file_table()
-
+        if self.simulation is not None:
+            self._install_sim(g)
         for name in _BLOCKED_GLOBALS:
             try:
                 g[name] = None
@@ -83,6 +92,139 @@ class Sandbox:
         t["read"] = self._file_read
         t["write"] = self._file_write
         return t
+
+    # -------------------------- simulation API ---------------------------
+    def _install_sim(self, g):
+        g.getRobots = self._lua_get_robots
+        g.getRobot = self._lua_get_robot
+        g.addRobot = self._lua_add_robot
+        g.removeRobot = self._lua_remove_robot
+        g.getTile = self._lua_get_tile
+        g.isWalkable = self._lua_is_walkable
+        g.simWidth = lambda *a: self.simulation.arena.width
+        g.simHeight = lambda *a: self.simulation.arena.height
+        g.getInventory = self._lua_inventory
+        g.listen = self._lua_listen
+        g.unlisten = self._lua_unlisten
+        g.robot = self._robot_table(self.robot) if self.robot is not None else None
+
+    def _robot_table(self, robot):
+        t = self.lua.table()
+        t["name"] = robot.name
+        # Methods accept an optional leading self, so both robot.m(...) and
+        # robot:m(...) work.
+        t["getX"] = lambda *a: robot.x
+        t["getY"] = lambda *a: robot.y
+        t["move"] = lambda *a: self._robot_move(robot, int(a[-2]), int(a[-1]))
+        t["moveTile"] = lambda *a: self._robot_move(robot, int(a[-2]), int(a[-1]))
+        t["moveTo"] = lambda *a: self._robot_move_rel(robot, int(a[-2]), int(a[-1]))
+        t["walkTo"] = lambda *a: self._robot_find_path(robot, int(a[-2]), int(a[-1]))
+        t["findPath"] = lambda *a: self._robot_find_path(robot, int(a[-2]), int(a[-1]))
+        t["place"] = lambda *a: self._robot_place(robot, int(a[-3]), int(a[-2]), int(a[-1]))
+        t["punch"] = lambda *a: self._robot_punch(robot, int(a[-2]), int(a[-1]))
+        t["say"] = lambda *a: self._robot_say(robot, str(a[-1]))
+        t["getInventory"] = lambda *a: self._inventory_table(robot)
+        t["itemCount"] = lambda *a: robot.item_count(int(a[-1]))
+        t["addItem"] = lambda *a: (robot.add_item(int(a[-2]), int(a[-1])), True)[1]
+        return t
+
+    def _lua_get_robots(self):
+        arr = self.lua.table()
+        for i, r in enumerate(self.simulation.robots.values(), start=1):
+            arr[i] = self._robot_table(r)
+        return arr
+
+    def _lua_get_robot(self, name=None):
+        r = self.simulation.get_robot(name)
+        return self._robot_table(r) if r else None
+
+    def _lua_add_robot(self, name=None):
+        return self._robot_table(self.simulation.add_robot(name))
+
+    def _lua_remove_robot(self, name):
+        return self.simulation.remove_robot(name)
+
+    def _lua_get_tile(self, x, y):
+        tile = self.simulation.arena.get(int(x), int(y))
+        if tile is None:
+            return None
+        t = self.lua.table()
+        t["fg"] = tile.fg
+        t["bg"] = tile.bg
+        return t
+
+    def _lua_is_walkable(self, x, y):
+        return self.simulation.arena.is_walkable(int(x), int(y))
+
+    def _inventory_table(self, robot):
+        t = self.lua.table()
+        for item, count in robot.inventory.items():
+            t[item] = count
+        return t
+
+    def _lua_inventory(self, *a):
+        if self.robot is None:
+            return self.lua.table()
+        return self._inventory_table(self.robot)
+
+    def _lua_listen(self, event, fn):
+        self._listeners.setdefault(str(event), []).append(fn)
+
+    def _lua_unlisten(self, event=None):
+        if event is None:
+            self._listeners.clear()
+        else:
+            self._listeners.pop(str(event), None)
+
+    # robot actions
+    def _robot_move(self, robot, x, y):
+        if not robot.arena.in_bounds(x, y):
+            return False, "out of bounds"
+        robot.x, robot.y = x, y
+        self.simulation.emit("moved", {"name": robot.name, "x": x, "y": y})
+        return True
+
+    def _robot_move_rel(self, robot, dx, dy):
+        return self._robot_move(robot, robot.x + dx, robot.y + dy)
+
+    def _robot_find_path(self, robot, x, y):
+        path = self.simulation.astar(robot.x, robot.y, x, y)
+        if path is None:
+            return False, "no path"
+        for nx, ny in path:
+            if self.worker.stop_requested():
+                return False, "stopped"
+            robot.x, robot.y = nx, ny
+            self.simulation.emit("moved", {"name": robot.name, "x": nx, "y": ny})
+            self._sleep(110)
+        return True
+
+    def _robot_place(self, robot, x, y, item):
+        tile = robot.arena.get(x, y)
+        if tile is None:
+            return False, "out of bounds"
+        if robot.item_count(item) < 1:
+            return False, "no item %d in inventory" % item
+        if tile.fg != 0:
+            return False, "tile occupied"
+        tile.fg = item
+        robot.inventory[item] -= 1
+        self.simulation.emit("tile_change", {"x": x, "y": y, "fg": item, "bg": tile.bg})
+        return True
+
+    def _robot_punch(self, robot, x, y):
+        tile = robot.arena.get(x, y)
+        if tile is None:
+            return False, "out of bounds"
+        if tile.fg == 0:
+            return False, "nothing to punch"
+        tile.fg = 0
+        self.simulation.emit("tile_change", {"x": x, "y": y, "fg": 0, "bg": tile.bg})
+        return True
+
+    def _robot_say(self, robot, text):
+        self.simulation.emit("chat", {"name": robot.name, "text": text})
+        return True
 
     # ---------------------------- helpers --------------------------------
     def now(self):
@@ -121,7 +263,6 @@ class Sandbox:
             pass
 
     def tick_timers(self):
-        """Fire due timers. Must run on the worker thread (never inside a Lua call)."""
         if not self._timers:
             return
         now = self.now()
@@ -131,12 +272,28 @@ class Sandbox:
                 continue
             try:
                 timer["fn"]()
-            except Exception as exc:  # keep the worker alive on timer errors
+            except Exception as exc:
                 self.log_fn("error", "timer error: %s" % exc)
             if timer["interval"] is None:
                 self._timers.pop(hid, None)
             else:
                 timer["next"] = self.now() + timer["interval"]
+
+    # ----------------------------- events --------------------------------
+    def push_event(self, event, payload):
+        self._eventq.put((event, payload))
+
+    def dispatch_events(self):
+        while True:
+            try:
+                event, payload = self._eventq.get_nowait()
+            except queue.Empty:
+                break
+            for fn in self._listeners.get(event, []):
+                try:
+                    fn(self.lua.table_from(payload))
+                except Exception as exc:
+                    self.log_fn("error", "event '%s' handler error: %s" % (event, exc))
 
     # ---------------------------- file I/O -------------------------------
     def _resolve(self, path):
@@ -169,6 +326,5 @@ class Sandbox:
 
     # ----------------------------- run -----------------------------------
     def run(self, code):
-        """Compile and execute the script body on the calling thread."""
         chunk = self.lua.compile(code)
         chunk()

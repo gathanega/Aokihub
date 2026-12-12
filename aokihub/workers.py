@@ -3,7 +3,10 @@ aokihub worker manager.
 
 Tracks multiple local "workers". Each worker runs one Lua script on its own
 thread with its own sandbox, reports status/progress, and streams log lines to
-the UI. It is a local job host — no game, no network, no credentials.
+the UI. Optionally, each worker is bound to a robot in a shared local
+simulation (see sim.py).
+
+It is a local job host — no game, no network, no credentials.
 """
 
 import queue
@@ -14,10 +17,11 @@ from lua_engine import HAVE_LUA, LuaStop, Sandbox
 
 
 class Worker:
-    def __init__(self, name, scripts_dir, worker_id):
+    def __init__(self, name, scripts_dir, worker_id, simulation=None):
         self.worker_id = worker_id
         self.name = name
         self.scripts_dir = scripts_dir
+        self.simulation = simulation
         self.status = "idle"           # idle | running | stopped | error
         self.script = ""
         self.progress = 0
@@ -67,23 +71,25 @@ class Worker:
 
     def stop(self):
         self._stop.set()
-        if self.is_running():
-            self.status = "stopping"
-        else:
-            self.status = "stopped"
+        self.status = "stopping" if self.is_running() else "stopped"
 
     def _run(self, code):
         if not HAVE_LUA:
             self.log("error", "Lua runtime not available. Run: pip install lupa")
             self.status = "error"
             return
+        robot = None
         try:
-            self._sandbox = Sandbox(self, self.scripts_dir, self.log)
+            if self.simulation is not None:
+                robot = self.simulation.get_robot(self.name) or self.simulation.add_robot(self.name)
+            self._sandbox = Sandbox(self, self.scripts_dir, self.log,
+                                    simulation=self.simulation, robot=robot)
             self.log("info", "worker '%s' starting: %s" % (self.name, self.script))
             self._sandbox.run(code)
-            self.log("info", "script body finished; timers still active")
+            self.log("info", "script body finished; timers/events still active")
 
             while not self._stop.is_set():
+                self._sandbox.dispatch_events()
                 self._sandbox.tick_timers()
                 time.sleep(0.05)
 
@@ -92,9 +98,12 @@ class Worker:
         except LuaStop:
             self.status = "stopped"
             self.log("warn", "worker stopped")
-        except Exception as exc:  # surface the real failure
+        except Exception as exc:
             self.status = "error"
             self.log("error", "%s: %s" % (type(exc).__name__, exc))
+        finally:
+            if self.simulation is not None and self._sandbox is not None:
+                self.simulation.unsubscribe(self._sandbox)
 
     # ------------------------------ logs --------------------------------
     def drain_logs(self, limit=500):
@@ -108,8 +117,9 @@ class Worker:
 
 
 class WorkerManager:
-    def __init__(self, scripts_dir):
+    def __init__(self, scripts_dir, simulation=None):
         self.scripts_dir = scripts_dir
+        self.simulation = simulation
         self.workers = {}
         self._next_id = 1
 
@@ -119,7 +129,7 @@ class WorkerManager:
         name = (name or "worker%d" % wid).strip() or "worker%d" % wid
         while name in self.workers:
             name = name + "_"
-        worker = Worker(name, self.scripts_dir, wid)
+        worker = Worker(name, self.scripts_dir, wid, self.simulation)
         self.workers[name] = worker
         return worker
 
@@ -130,6 +140,8 @@ class WorkerManager:
         worker = self.workers.pop(name, None)
         if worker:
             worker.stop()
+            if self.simulation is not None:
+                self.simulation.remove_robot(name)
         return worker is not None
 
     def all(self):
