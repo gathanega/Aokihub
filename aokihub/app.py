@@ -19,6 +19,7 @@ import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
 
+import items_dat
 from lua_engine import HAVE_LUA, LUA_IMPL
 from sim import Simulation
 from workers import WorkerManager
@@ -69,6 +70,14 @@ CATALOG_CANDIDATES = [
     os.path.join(DATA_DIR, "pack.json"),
 ]
 
+ITEMS_CANDIDATES = [
+    os.path.join(BUNDLE_DIR, "items.dat"),
+    os.path.join(APP_DIR, "items.dat"),
+    os.path.join(DATA_DIR, "items.dat"),
+]
+
+RARITY_NAMES = {0: "Common", 1: "Uncommon", 2: "Rare", 3: "Legendary"}
+
 
 def card(parent, **kw):
     return tk.Frame(parent, bg=PANEL, highlightbackground=BORDER,
@@ -86,6 +95,12 @@ class AokiHub(tk.Tk):
         self.state = self._load_state()
         self.packs = []
         self.catalog_path = self.state.get("last_catalog", "")
+
+        self.items_path = self.state.get("last_items", "")
+        self.items = []
+        self.items_version = 0
+        self.items_declared = 0
+        self.items_filtered = []
 
         self.scripts_dir = os.path.join(APP_DIR, "scripts")
         os.makedirs(self.scripts_dir, exist_ok=True)
@@ -108,6 +123,7 @@ class AokiHub(tk.Tk):
         self._build_layout()
         self._load_notes()
         self._autodiscover_catalog()
+        self._autodiscover_items()
         self._show_page("dashboard")
         self.after(1000, self._tick)
         self.after(500, self._poll_workers)
@@ -160,7 +176,8 @@ class AokiHub(tk.Tk):
 
         self.nav_buttons = {}
         for name, label in [("dashboard", "Dashboard"), ("catalog", "Catalog"),
-                            ("planner", "Planner"), ("timers", "Timers"),
+                            ("items", "Items"), ("planner", "Planner"),
+                            ("timers", "Timers"),
                             ("simulation", "Simulation"),
                             ("workers", "Workers"), ("scripts", "Scripts"),
                             ("notes", "Notes"), ("about", "About")]:
@@ -182,6 +199,7 @@ class AokiHub(tk.Tk):
         self.pages = {}
         for name, builder in [("dashboard", self._page_dashboard),
                               ("catalog", self._page_catalog),
+                              ("items", self._page_items),
                               ("planner", self._page_planner),
                               ("timers", self._page_timers),
                               ("simulation", self._page_simulation),
@@ -204,7 +222,7 @@ class AokiHub(tk.Tk):
 
     # --------------------------- helpers ------------------------------------
     def _load_state(self):
-        default = {"tasks": [], "last_catalog": "", "notes": ""}
+        default = {"tasks": [], "last_catalog": "", "last_items": "", "notes": ""}
         try:
             with open(STATE_FILE, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
@@ -359,6 +377,186 @@ class AokiHub(tk.Tk):
         p = self.catalog_entry.get().strip()
         if p:
             self._load_catalog(p)
+
+    # ----------------------------- items ------------------------------------
+    def scaling(self):
+        """Tk's current pixels-per-point scale (1.33 at 96 DPI)."""
+        return float(self.tk.call("tk", "scaling"))
+
+    def _page_items(self, f):
+        tk.Label(f, text="Items", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 22)).pack(anchor="w")
+        self.items_status = tk.Label(
+            f, text="Read-only item database — no file is ever modified",
+            bg=BG, fg=MUTED, font=("Segoe UI", 10))
+        self.items_status.pack(anchor="w", pady=(2, 14))
+
+        bar = tk.Frame(f, bg=BG)
+        bar.pack(fill="x", pady=(0, 8))
+        self.items_entry = tk.Entry(bar, bg=PANEL2, fg=FG, bd=0,
+                                    insertbackground=FG, font=("Segoe UI", 10))
+        self.items_entry.pack(side="left", fill="x", expand=True, ipady=7,
+                              padx=(0, 8))
+        if self.items_path:
+            self.items_entry.insert(0, self.items_path)
+        self._btn(bar, "Browse", self._browse_items).pack(side="left", padx=4)
+        self._btn(bar, "Load", self._reload_items, accent=True).pack(side="left", padx=4)
+
+        search = tk.Frame(f, bg=BG)
+        search.pack(fill="x", pady=(0, 10))
+        tk.Label(search, text="Search", bg=BG, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(0, 8))
+        self.items_search = tk.Entry(search, bg=PANEL2, fg=FG, bd=0,
+                                     insertbackground=FG, font=("Segoe UI", 10))
+        self.items_search.pack(side="left", fill="x", expand=True, ipady=6)
+        self.items_search.bind("<KeyRelease>", lambda _e: self._filter_items())
+        self.items_count = tk.Label(search, text="", bg=BG, fg=MUTED,
+                                    font=("Segoe UI", 9))
+        self.items_count.pack(side="left", padx=(10, 0))
+
+        wrap = tk.Frame(f, bg=BG)
+        wrap.pack(fill="both", expand=True)
+        cols = ("id", "name", "rarity", "grow", "type")
+        self.items_tree = ttk.Treeview(wrap, columns=cols, show="headings")
+        style = ttk.Style(self)
+        # Tk scales fonts but not style metrics, so match the row height to DPI.
+        style.configure("Items.Treeview", rowheight=int(24 * self.scaling()))
+        self.items_tree.configure(style="Items.Treeview")
+        for c, t, w, a in [("id", "ID", 80, "e"), ("name", "Name", 300, "w"),
+                           ("rarity", "Rarity", 110, "w"),
+                           ("grow", "Grow time", 110, "e"),
+                           ("type", "Type", 90, "e")]:
+            self.items_tree.heading(c, text=t)
+            self.items_tree.column(c, width=w, anchor=a)
+        vs = ttk.Scrollbar(wrap, orient="vertical", command=self.items_tree.yview)
+        self.items_tree.configure(yscrollcommand=vs.set)
+        self.items_tree.pack(side="left", fill="both", expand=True)
+        vs.pack(side="right", fill="y")
+        self.items_tree.bind("<<TreeviewSelect>>", self._show_item_info)
+
+        info = card(f)
+        info.pack(fill="x", pady=(10, 0))
+        self.items_info = tk.Label(info, text="Select an item to see its info.",
+                                   bg=PANEL, fg=MUTED, font=("Segoe UI", 10),
+                                   anchor="w", justify="left", wraplength=900)
+        self.items_info.pack(fill="x", padx=16, pady=10)
+
+        self._refresh_items()
+
+    def _autodiscover_items(self):
+        if self.items_path and os.path.exists(self.items_path):
+            self._load_items(self.items_path)
+            return
+        for cand in ITEMS_CANDIDATES:
+            if os.path.exists(cand):
+                self._load_items(cand)
+                return
+
+    def _load_items(self, path):
+        try:
+            version, declared, items = items_dat.load(path)
+        except (items_dat.ItemsDatError, OSError) as exc:
+            messagebox.showerror("aokihub", "Could not read items.dat:\n%s" % exc)
+            return
+        self.items = items
+        self.items_version = version
+        self.items_declared = declared
+        self.items_path = path
+        self.state["last_items"] = path
+        self._save_state()
+
+        note = ""
+        if len(items) < declared:
+            note = "  ·  file is truncated (%d of %d records present)" % (
+                len(items), declared)
+        self.items_status.configure(
+            text="Format v%d  ·  %d items loaded%s  ·  read-only"
+                 % (version, len(items), note),
+            fg=WARN if note else MUTED)
+        if hasattr(self, "items_entry"):
+            self.items_entry.delete(0, "end")
+            self.items_entry.insert(0, path)
+        if hasattr(self, "items_search"):
+            self.items_search.delete(0, "end")
+        self._refresh_items()
+
+    def _browse_items(self):
+        p = filedialog.askopenfilename(title="Select items.dat",
+                                       filetypes=[("items.dat", "*.dat"),
+                                                  ("All", "*.*")])
+        if p:
+            self._load_items(p)
+
+    def _reload_items(self):
+        p = self.items_entry.get().strip()
+        if p:
+            self._load_items(p)
+
+    def _refresh_items(self):
+        if not hasattr(self, "items_tree"):
+            return
+        for i in self.items_tree.get_children():
+            self.items_tree.delete(i)
+        self.items_filtered = list(self.items[:2000])
+        self._fill_items_tree()
+        self._update_items_count()
+
+    def _filter_items(self):
+        if not hasattr(self, "items_tree"):
+            return
+        needle = self.items_search.get().strip().lower()
+        if not needle:
+            self.items_filtered = list(self.items[:2000])
+        elif needle.isdigit():
+            exact = [it for it in self.items if it.id == int(needle)]
+            pref = [it for it in self.items
+                    if it.id != int(needle) and str(it.id).startswith(needle)]
+            self.items_filtered = (exact + pref)[:2000]
+        else:
+            self.items_filtered = [
+                it for it in self.items
+                if needle in (it.name or "").lower()][:2000]
+        self._fill_items_tree()
+        self._update_items_count()
+
+    def _update_items_count(self):
+        shown, total = len(self.items_filtered), len(self.items)
+        cap = 2000
+        if shown >= cap and total > cap:
+            self.items_count.configure(
+                text="showing first %d of %d — type to narrow" % (cap, total))
+        else:
+            self.items_count.configure(text="%d of %d shown" % (shown, total))
+
+    def _fill_items_tree(self):
+        for i in self.items_tree.get_children():
+            self.items_tree.delete(i)
+        for it in self.items_filtered:
+            grow = "" if it.grow_time is None else str(it.grow_time)
+            kind = "Seed" if (it.type or 0) == 19 else "Item"
+            self.items_tree.insert(
+                "", "end", iid=str(it.id),
+                values=(it.id, it.name, RARITY_NAMES.get(it.rarity, it.rarity),
+                        grow, kind))
+
+    def _show_item_info(self, _event=None):
+        sel = self.items_tree.selection()
+        if not sel:
+            return
+        iid = int(sel[0])
+        item = next((it for it in self.items if it.id == iid), None)
+        if item is None:
+            return
+        tool = "Seed" if (item.type or 0) == 19 else "Item"
+        lines = [
+            "#%d  %s   —   Type: %s (%d)   Rarity: %s   Grow time: %ss   Max stack: %s"
+            % (item.id, item.name, tool, item.type or 0,
+               RARITY_NAMES.get(item.rarity, item.rarity), item.grow_time,
+               item.max_amount),
+            "",
+            (item.info or "").strip() or "No info.",
+        ]
+        self.items_info.configure(text="\n".join(lines), fg=FG)
 
     # ---------------------------- planner -----------------------------------
     def _page_planner(self, f):

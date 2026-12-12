@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Produces dist\aokihub.exe (one file, no console window) with the sample
-    pack.json bundled in. Requires Python 3.10+ and PyInstaller.
+    pack.json and items.dat bundled in. Requires Python 3.10+ and PyInstaller.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
@@ -24,6 +24,7 @@ Write-Host '[aokihub] building aokihub.exe ...' -ForegroundColor Cyan
 python -m PyInstaller --noconfirm --clean --onefile --windowed `
     --name aokihub `
     --add-data "pack.json;." `
+    --add-data "items.dat;." `
     --collect-all lupa `
     app.py
 

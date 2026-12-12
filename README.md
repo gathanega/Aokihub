@@ -8,7 +8,7 @@ produced from a **static, read-only** triage of the risky third-party
 > app does not control or automate any game, does not use the network, and does
 > not handle credentials.
 
-![aokihub — Simulation page](docs/screenshots/04-simulation.png)
+![aokihub — Items page](docs/screenshots/07-items.png)
 
 ---
 
@@ -18,6 +18,8 @@ produced from a **static, read-only** triage of the risky third-party
 |---|---|
 | `releases/aokihub.exe` | Standalone Windows build (no Python required) |
 | `aokihub/app.py` | Source for the aokihub desktop app (Python + Tkinter) |
+| `aokihub/items_dat.py` | Read-only decoder for Growtopia-style `items.dat` files |
+| `aokihub/items.dat` | Sample `items.dat` (format v27) used by the Items page |
 | `aokihub/sim.py` | Local grid simulation (arena, robots, A* pathfinding) |
 | `aokihub/lua_engine.py` | Sandboxed Lua runtime (lupa) for the Simulation/Workers/Scripts pages |
 | `aokihub/workers.py` | Local multi-worker job host |
@@ -55,6 +57,9 @@ produced from a **static, read-only** triage of the risky third-party
 ### Scripts
 ![Scripts](docs/screenshots/06-scripts.png)
 
+### Items
+![Items](docs/screenshots/07-items.png)
+
 ---
 
 ## aokihub app
@@ -63,6 +68,7 @@ A benign, local planner:
 
 - **Dashboard** — status cards
 - **Catalog** — read-only browser for a local `pack.json`
+- **Items** — searchable, read-only browser for an `items.dat` file
 - **Planner** — Farm / Plant / Splice / Rotation tasks with local countdowns
 - **Simulation** — a local grid arena; robots move, path-find, place/punch tiles
 - **Workers** — local Lua job hosts, each with its own sandbox, status, progress and log
@@ -83,6 +89,26 @@ pathfinding), `place`, `punch`, `say`, `getInventory`, `itemCount`, `addItem`.
 There is **no networking, no game protocol and no credential handling** — it is a
 local scripting playground, not a bot. The simulation is a self-contained toy
 arena that scripts can drive.
+
+### Items page (`items.dat`)
+
+The **Items** page loads and browses an `items.dat` file. It searches by name or
+ID and shows each item's ID, name, rarity, grow time and description. Files are
+opened **read-only**; nothing is executed, extracted or uploaded.
+
+`aokihub/items_dat.py` decodes the format directly (little-endian):
+
+| Part | Layout |
+|---|---|
+| Header | `i16 version`, `i32 item_count` |
+| Strings | `u16 length` + bytes; item **names** are XOR-encrypted with `PBG892FXX982ABC*` at `(id + i) % 15` |
+| Record | fixed fields, plus version-gated tails for v11–v27 |
+
+Verified byte-exact for format **v27** (sequential IDs, correct names/textures)
+on the bundled sample — **16,089 records**. The sample header declares 16,434,
+so the file is truncated and the page reports that instead of failing; decoding
+stops cleanly at the last complete record. You can point the page at any other
+`items.dat` with **Browse**.
 
 ### Run the prebuilt app
 Download `releases/aokihub.exe` and run it. No install needed.
