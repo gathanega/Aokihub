@@ -8,6 +8,8 @@ produced from a **static, read-only** triage of the risky third-party
 > app does not control or automate any game, does not use the network, and does
 > not handle credentials.
 
+![aokihub — Simulation page](docs/screenshots/04-simulation.png)
+
 ---
 
 ## Contents
@@ -29,6 +31,29 @@ produced from a **static, read-only** triage of the risky third-party
 | `examples/detect.py` | Pure-Python detector (no YARA engine needed) |
 | `tools/quarantine-lucifer.ps1` | Quarantine / purge / restore helper |
 | `docs/lucifer_v2.89_triage_report.md` | Static triage report |
+| `docs/screenshots/` | App screenshots used in this README |
+
+---
+
+## Screenshots
+
+### Dashboard
+![Dashboard](docs/screenshots/01-dashboard.png)
+
+### Catalog
+![Catalog](docs/screenshots/02-catalog.png)
+
+### Planner
+![Planner](docs/screenshots/03-planner.png)
+
+### Simulation
+![Simulation](docs/screenshots/04-simulation.png)
+
+### Workers
+![Workers](docs/screenshots/05-workers.png)
+
+### Scripts
+![Scripts](docs/screenshots/06-scripts.png)
 
 ---
 
