@@ -1,9 +1,8 @@
-name: Build EXE
+name: Build legacy Python EXE
 
 on:
   push:
     branches: [ main ]
-    tags: [ "v*" ]
   workflow_dispatch:
 
 permissions:
@@ -45,13 +44,6 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: aokihub-exe
+          name: aokihub-python-legacy-exe
           path: aokihub/dist/aokihub.exe
           if-no-files-found: error
-
-      - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: aokihub/dist/aokihub.exe
-          generate_release_notes: true

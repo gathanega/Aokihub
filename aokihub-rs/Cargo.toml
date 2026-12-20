@@ -1,0 +1,24 @@
+[package]
+name = "aokihub-rust"
+version = "2.0.0"
+edition = "2021"
+description = "aokihub - Growtopia bot login and Lua scripting desktop app"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "__screenshot"] }
+egui = "0.38.1"
+rlua = "0.20"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+bitflags = "2"
+rusty_enet = { git = "https://github.com/CLOEI/rusty_enet" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+
+[[bin]]
+name = "aokihub"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 2

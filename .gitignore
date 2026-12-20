@@ -3,6 +3,12 @@ aokihub/aokihub_state.json
 aokihub/aokihub_accounts.db
 aokihub/scripts/out/
 
+# --- Rust app ---
+aokihub-rs/target/
+aokihub-rs/aokihub_state.json
+aokihub-rs/aokihub.log
+aokihub-rs/scripts/out/
+
 # --- Python ---
 __pycache__/
 *.py[cod]

@@ -1,0 +1,66 @@
+name: Build Rust app
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+    paths:
+      - "aokihub-rs/**"
+      - ".github/workflows/build-rs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build aokihub.exe (Rust)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            aokihub-rs/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('aokihub-rs/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Check and test
+        working-directory: aokihub-rs
+        run: |
+          cargo check
+          cargo test
+
+      - name: Build release
+        working-directory: aokihub-rs
+        run: cargo build --release
+
+      - name: Show artifact + hash
+        run: |
+          Get-Item aokihub-rs/target/release/aokihub.exe | Select-Object FullName, Length
+          (Get-FileHash aokihub-rs/target/release/aokihub.exe -Algorithm SHA256).Hash
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aokihub-exe
+          path: aokihub-rs/target/release/aokihub.exe
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: aokihub-rs/target/release/aokihub.exe
+          generate_release_notes: true

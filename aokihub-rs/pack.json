@@ -1,0 +1,32 @@
+{
+    "World Lock": {
+        "id": "world_lock",
+        "items": [242],
+        "price": 2000
+    },
+    "World Lock (10x)": {
+        "id": "world_lock_10_pack",
+        "items": [242],
+        "price": 20000
+    },
+    "Signal Jammer": {
+        "id": "signal_jammer",
+        "items": [226],
+        "price": 2000
+    },
+    "Winter Crackers": {
+        "id": "crackers",
+        "items": [5402, 10536, 10538],
+        "price": 12500
+    },
+    "Dirt Seed": {
+        "id": "dirt_seed",
+        "items": [2],
+        "price": 1
+    },
+    "Grass Seed": {
+        "id": "grass_seed",
+        "items": [3],
+        "price": 1
+    }
+}
